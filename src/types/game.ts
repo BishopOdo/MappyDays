@@ -13,7 +13,7 @@ export type RegionFilter =
 export interface GameSettings {
   difficulty: DifficultyMode;
   region: RegionFilter;
-  roundLength: 10 | 20 | 50;
+  roundLength: 10 | 20 | 50 | 100 | 197;
 }
 
 export interface PastelSwatch {

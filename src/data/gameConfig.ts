@@ -22,10 +22,12 @@ export const REGION_OPTIONS: {
   { id: 'Americas', label: 'Americas', subtitle: 'North & South America' },
   { id: 'Africa', label: 'Africa', subtitle: 'African nations' },
   { id: 'Asia & Oceania', label: 'Asia & Oceania', subtitle: 'East to Pacific' },
-  { id: 'world', label: 'All Countries', subtitle: 'Full world atlas' },
+  { id: 'world', label: 'All 197', subtitle: 'UN + observers + XK/TW' },
 ];
 
-export const ROUND_LENGTH_OPTIONS: (10 | 20 | 50)[] = [10, 20, 50];
+export const ROUND_LENGTH_OPTIONS: (10 | 20 | 50 | 100 | 197)[] = [
+  10, 20, 50, 100, 197,
+];
 
 /**
  * Curated viewBox framing for each map pool (auto-zooms regional pools so every country fits comfortably
@@ -166,7 +168,41 @@ const CLASSIC_EXCLUDE_NAMES = new Set([
   'Bosnia and Herzegovina',
 ]);
 
-// Exclude tiny specks even from regional modes when they're basically invisible
+// Non-UN territories, dependencies & disputed regions excluded from the exact 197 "All Countries" pool
+// (193 UN member states + Vatican & Palestine + Kosovo + Taiwan = 197)
+const NON_197_TERRITORIES = new Set([
+  'Åland',
+  'American Samoa',
+  'Anguilla',
+  'Aruba',
+  'Bermuda',
+  'British Virgin Is.',
+  'Cayman Is.',
+  'Curaçao',
+  'Faeroe Is.',
+  'Fr. Polynesia',
+  'Greenland',
+  'Guam',
+  'Guernsey',
+  'Hong Kong',
+  'Isle of Man',
+  'Jersey',
+  'Macao',
+  'Montserrat',
+  'New Caledonia',
+  'Northern Cyprus',
+  'Puerto Rico',
+  'Saint Helena',
+  'Siachen Glacier',
+  'Sint Maarten',
+  'Somaliland',
+  'St. Pierre and Miquelon',
+  'Turks and Caicos Is.',
+  'U.S. Virgin Is.',
+  'Western Sahara',
+]);
+
+// Exclude tiny specks from regional pools when they're basically invisible
 const REGIONAL_TINY_EXCLUDE = new Set([
   'Siachen Glacier',
   'Vatican',
@@ -195,7 +231,7 @@ export function filterCountries(
   all: CountryDatum[],
   region: RegionFilter
 ): CountryDatum[] {
-  if (region === 'world') return all.filter((c) => !REGIONAL_TINY_EXCLUDE.has(c.name));
+  if (region === 'world') return all.filter((c) => !NON_197_TERRITORIES.has(c.name));
   if (region === 'classic') {
     return all.filter((c) => !CLASSIC_EXCLUDE_NAMES.has(c.name) && c.area >= 32);
   }

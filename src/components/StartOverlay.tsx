@@ -129,21 +129,33 @@ export function StartOverlay({
           <span className="px-0.5 text-[11px] font-bold tracking-[0.14em] text-[#7D8FA3] uppercase">
             Round length
           </span>
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-5 gap-1.5">
             {ROUND_LENGTH_OPTIONS.map((len) => {
               const active = settings.roundLength === len;
+              const disabled = len === 197 && availableCount < 197;
               const label =
-                len > availableCount ? `All ${availableCount}` : `${len} countries`;
+                len === 197
+                  ? availableCount === 197
+                    ? 'All 197'
+                    : `All ${availableCount}`
+                  : len > availableCount
+                    ? `${availableCount}`
+                    : `${len}`;
               return (
                 <button
                   key={len}
                   type="button"
                   onClick={() => onChangeSettings({ ...settings, roundLength: len })}
-                  className={`cursor-pointer rounded-2xl border px-3 py-2 text-center text-xs font-bold transition ${
+                  className={`cursor-pointer rounded-2xl border px-2 py-2 text-center text-[11px] font-bold transition ${
                     active
                       ? 'border-[#B8CFEF] bg-[#EDF4FC] text-[#355A82] shadow-xs'
                       : 'border-[#E3EBF2] bg-[#F8FBFD] text-[#4D6075] hover:border-[#CFDCE8] hover:bg-white'
-                  }`}
+                  } ${disabled ? 'opacity-70' : ''}`}
+                  title={
+                    len === 197
+                      ? 'Play every country in the pool'
+                      : `${Math.min(len, availableCount)} countries`
+                  }
                 >
                   {label}
                 </button>

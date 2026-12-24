@@ -299,6 +299,33 @@ for (const f of visibleCountryFeatures) {
   });
 }
 
+// Add Tuvalu (UN member state omitted from Natural Earth 1:50m because its coral atolls total ~26 km²)
+// Projected directly through the exact same Natural Earth 1 projection at Funafuti (179.19°E, 8.52°S)
+if (!countries.some((c) => c.name === 'Tuvalu')) {
+  const tuvaluPt = projection([179.19, -8.52]);
+  if (tuvaluPt && Number.isFinite(tuvaluPt[0]) && Number.isFinite(tuvaluPt[1])) {
+    const tx = Number(tuvaluPt[0].toFixed(1));
+    const ty = Number(tuvaluPt[1].toFixed(1));
+    const r = 1.6;
+    const atollPath = `M${(tx - r).toFixed(1)},${ty}A${r},${r} 0 1,0 ${(tx + r).toFixed(1)},${ty}A${r},${r} 0 1,0 ${(tx - r).toFixed(1)},${ty}Z`;
+    countries.push({
+      id: '798',
+      name: 'Tuvalu',
+      region: 'Oceania',
+      d: atollPath,
+      previewD: atollPath,
+      anchor: { x: tx, y: ty },
+      bbox: {
+        x: Number((tx - r).toFixed(1)),
+        y: Number((ty - r).toFixed(1)),
+        width: Number((r * 2).toFixed(1)),
+        height: Number((r * 2).toFixed(1)),
+      },
+      area: Number(((r * 2) * (r * 2)).toFixed(1)),
+    });
+  }
+}
+
 countries.sort((a, b) => a.name.localeCompare(b.name));
 
 const italy = countries.find((c) => c.name === 'Italy');
