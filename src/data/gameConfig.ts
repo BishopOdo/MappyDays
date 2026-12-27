@@ -39,6 +39,50 @@ export const ROUND_LENGTH_OPTIONS: RoundLengthOption[] = [
   10, 20, 50, 100, 197, 'timed',
 ];
 
+export interface AutoZoomZone {
+  id: string;
+  label: string;
+  cx: number;
+  cy: number;
+  triggerRadius: number;
+  viewBox: { x: number; y: number; width: number; height: number };
+}
+
+export const AUTO_ZOOM_ZONES: AutoZoomZone[] = [
+  {
+    id: 'balkans',
+    label: 'Balkans',
+    cx: 503,
+    cy: 144,
+    triggerRadius: 34,
+    viewBox: { x: 432, y: 98, width: 150, height: 92 },
+  },
+  {
+    id: 'west-africa',
+    label: 'W. Africa',
+    cx: 462,
+    cy: 258,
+    triggerRadius: 30,
+    viewBox: { x: 398, y: 212, width: 138, height: 92 },
+  },
+  {
+    id: 'caribbean',
+    label: 'Caribbean',
+    cx: 286,
+    cy: 240,
+    triggerRadius: 34,
+    viewBox: { x: 218, y: 192, width: 145, height: 98 },
+  },
+  {
+    id: 'gulf',
+    label: 'Gulf',
+    cx: 598,
+    cy: 206,
+    triggerRadius: 30,
+    viewBox: { x: 530, y: 162, width: 142, height: 92 },
+  },
+];
+
 /**
  * Curated viewBox framing for each map pool (auto-zooms regional pools so every country fits comfortably
  * with NO manual scrolling/zooming needed).

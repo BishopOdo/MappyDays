@@ -15,6 +15,7 @@ import {
 } from '../data/countries.generated';
 import { getCapitalsLabel, getFlagUrl } from '../data/countryMeta';
 import {
+  AUTO_ZOOM_ZONES,
   MENU_PREVIEW_COUNTRIES,
   PASTEL_PALETTE,
   getRegionViewBox,
@@ -76,8 +77,11 @@ export function WorldMapStage({
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [hoverPoint, setHoverPoint] = useState<{ x: number; y: number } | null>(null);
   const [hoveredCountryId, setHoveredCountryId] = useState<string | null>(null);
+  const [activeZoomId, setActiveZoomId] = useState<string | null>(null);
+  const [pinnedZoomId, setPinnedZoomId] = useState<string | null>(null);
 
-  const vb = useMemo(() => {
+  const isWorldView = region === 'classic' || region === 'world';
+  const baseVb = useMemo(() => {
     if (phase === 'menu') {
       return {
         x: MAP_VIEWBOX.x,
@@ -89,12 +93,85 @@ export function WorldMapStage({
     return getRegionViewBox(region);
   }, [phase, region]);
 
+  const effectiveZoomId = pinnedZoomId ?? activeZoomId;
+  const targetVb = useMemo(() => {
+    if (phase === 'playing' && isWorldView && effectiveZoomId) {
+      const zone = AUTO_ZOOM_ZONES.find((z) => z.id === effectiveZoomId);
+      if (zone) return zone.viewBox;
+    }
+    return baseVb;
+  }, [baseVb, effectiveZoomId, isWorldView, phase]);
+
+  // Smoothly animate the SVG viewBox towards targetVb
+  const [vb, setVb] = useState(baseVb);
+  const vbRef = useRef(baseVb);
+  vbRef.current = vb;
+
+  useEffect(() => {
+    let rafId = 0;
+    const startVb = { ...vbRef.current };
+    const startTime = performance.now();
+    const duration = 260;
+
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - startTime) / duration);
+      // Cubic ease-out
+      const ease = 1 - Math.pow(1 - t, 3);
+      const next = {
+        x: startVb.x + (targetVb.x - startVb.x) * ease,
+        y: startVb.y + (targetVb.y - startVb.y) * ease,
+        width: startVb.width + (targetVb.width - startVb.width) * ease,
+        height: startVb.height + (targetVb.height - startVb.height) * ease,
+      };
+      setVb(next);
+      if (t < 1) {
+        rafId = window.requestAnimationFrame(tick);
+      }
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [targetVb.x, targetVb.y, targetVb.width, targetVb.height]);
+
   useEffect(() => {
     if (phase !== 'playing') {
       setHoverPoint(null);
       setHoveredCountryId(null);
+      setActiveZoomId(null);
+      setPinnedZoomId(null);
     }
   }, [phase]);
+
+  // Auto-zoom detection with hysteresis (avoids edge flicker!)
+  const updateAutoZoom = (pt: { x: number; y: number } | null) => {
+    if (!isWorldView || phase !== 'playing' || pinnedZoomId) return;
+    if (!pt) {
+      setActiveZoomId(null);
+      return;
+    }
+
+    if (activeZoomId) {
+      const curr = AUTO_ZOOM_ZONES.find((z) => z.id === activeZoomId);
+      if (curr) {
+        const pad = 12;
+        const stillInside =
+          pt.x >= curr.viewBox.x - pad &&
+          pt.x <= curr.viewBox.x + curr.viewBox.width + pad &&
+          pt.y >= curr.viewBox.y - pad &&
+          pt.y <= curr.viewBox.y + curr.viewBox.height + pad;
+        if (stillInside) return;
+      }
+    }
+
+    let matched: string | null = null;
+    for (const z of AUTO_ZOOM_ZONES) {
+      if (Math.hypot(pt.x - z.cx, pt.y - z.cy) <= z.triggerRadius) {
+        matched = z.id;
+        break;
+      }
+    }
+    setActiveZoomId(matched);
+  };
 
   const showBorders =
     phase === 'menu' ||
@@ -136,22 +213,27 @@ export function WorldMapStage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isDraggingFromCard, externalPointer, vb]);
 
-  // Also track hovered country under dragged flag/capital on touch & desktop!
+  // Also track hovered country & auto-zoom under dragged flag/capital/outline on touch & desktop!
   useEffect(() => {
-    if (!showCountryLabelsOnHover) return;
     if (isDraggingFromCard && externalPointer) {
-      const hitId = getCountryIdAtPoint(
-        externalPointer.clientX,
-        externalPointer.clientY
-      );
-      setHoveredCountryId(hitId);
+      const pt = clientToSvg(externalPointer.clientX, externalPointer.clientY);
+      updateAutoZoom(pt);
+      if (showCountryLabelsOnHover) {
+        const hitId = getCountryIdAtPoint(
+          externalPointer.clientX,
+          externalPointer.clientY
+        );
+        setHoveredCountryId(hitId);
+      }
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showCountryLabelsOnHover, isDraggingFromCard, externalPointer]);
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
     if (phase !== 'playing' || isDraggingFromCard) return;
     const pt = clientToSvg(e.clientX, e.clientY);
     setHoverPoint(pt);
+    updateAutoZoom(pt);
     if (showCountryLabelsOnHover) {
       setHoveredCountryId(getCountryIdAtPoint(e.clientX, e.clientY));
     }
@@ -168,12 +250,15 @@ export function WorldMapStage({
       x: (e.clientX / window.innerWidth) * 100,
       y: (e.clientY / window.innerHeight) * 100,
     };
+    setActiveZoomId(null);
+    setPinnedZoomId(null);
     onPlace(pt.x, pt.y, screenPercent, hitId);
   };
 
   const handlePointerLeave = () => {
     setHoverPoint(null);
     setHoveredCountryId(null);
+    setActiveZoomId(null);
   };
 
   // Listen for drag-release dropped from CountryPromptCard
@@ -197,6 +282,8 @@ export function WorldMapStage({
         x: (clientX / window.innerWidth) * 100,
         y: (clientY / window.innerHeight) * 100,
       };
+      setActiveZoomId(null);
+      setPinnedZoomId(null);
       onPlace(pt.x, pt.y, screenPercent, hitId);
     };
     window.addEventListener('atlas-drop-release', handler as EventListener);
@@ -655,6 +742,42 @@ export function WorldMapStage({
             )}
           </div>
         )}
+      {/* Touch-friendly hotspot zoom pills (bottom-right, world view only) */}
+      {phase === 'playing' && isWorldView && (
+        <div className="pointer-events-auto absolute right-3 bottom-4 z-10 hidden flex-wrap justify-end gap-1 sm:flex">
+          <button
+            type="button"
+            onClick={() => {
+              setPinnedZoomId(null);
+              setActiveZoomId(null);
+            }}
+            className={`cursor-pointer rounded-full border px-2.5 py-1 text-[10px] font-bold shadow-xs backdrop-blur-md transition ${
+              !effectiveZoomId
+                ? 'border-[#B8CFEF] bg-[#EDF4FC]/95 text-[#2E5278]'
+                : 'border-[#DCE6F0] bg-white/85 text-[#5D7186] hover:bg-white'
+            }`}
+          >
+            World
+          </button>
+          {AUTO_ZOOM_ZONES.map((z) => {
+            const active = effectiveZoomId === z.id;
+            return (
+              <button
+                key={z.id}
+                type="button"
+                onClick={() => setPinnedZoomId(active && pinnedZoomId === z.id ? null : z.id)}
+                className={`cursor-pointer rounded-full border px-2.5 py-1 text-[10px] font-bold shadow-xs backdrop-blur-md transition ${
+                  active
+                    ? 'border-[#A6C9B6] bg-[#EDF7F1]/95 text-[#2F5E45]'
+                    : 'border-[#DCE6F0] bg-white/85 text-[#5D7186] hover:bg-white'
+                }`}
+              >
+                {z.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
