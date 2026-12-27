@@ -18,6 +18,7 @@ import {
   MENU_PREVIEW_COUNTRIES,
   PASTEL_PALETTE,
   getRegionViewBox,
+  isIn197Pool,
 } from '../data/gameConfig';
 import { wrappedDx } from '../utils/scoring';
 import type {
@@ -337,17 +338,19 @@ export function WorldMapStage({
         ) : (
           <g>
             {COUNTRIES.map((country) => {
+              const in197 = isIn197Pool(country.name);
               const placed = placedMap.get(country.id);
               const isActiveReveal = activeReveal?.countryId === country.id;
-              const isHovered = showCountryLabelsOnHover && hoveredCountryId === country.id;
+              const isHovered =
+                showCountryLabelsOnHover && in197 && hoveredCountryId === country.id;
               const menuIdx =
                 phase === 'menu' ? MENU_PREVIEW_COUNTRIES[country.id] : undefined;
               const menuSwatch =
                 menuIdx !== undefined ? PASTEL_PALETTE[menuIdx] : null;
 
-              let fill = '#F7F4EE';
-              let stroke = borderStrokeColor;
-              let sw = borderStrokeWidth;
+              let fill = in197 ? '#F7F4EE' : '#F1EEE7';
+              let stroke = in197 ? borderStrokeColor : '#D5DFE8';
+              let sw = in197 ? borderStrokeWidth : Math.max(0.22, 0.45 * strokeScale);
 
               if (menuSwatch) {
                 fill = menuSwatch.fill;
@@ -365,20 +368,24 @@ export function WorldMapStage({
 
               if (isHovered && !placed) {
                 fill = '#E6F1FA';
-                stroke = '#6B97BC';
-                sw = Math.max(0.42, 0.95 * strokeScale);
+                stroke = '#5685AD';
+                sw = Math.max(0.48, 1.05 * strokeScale);
               }
 
               return (
                 <path
                   key={country.id}
-                  data-country-id={country.id}
+                  data-country-id={in197 ? country.id : undefined}
                   d={country.d}
                   fill={fill}
                   stroke={stroke}
                   strokeWidth={sw}
                   strokeLinejoin="round"
-                  className={showCountryLabelsOnHover ? 'transition-colors duration-100' : undefined}
+                  className={
+                    showCountryLabelsOnHover && in197
+                      ? 'transition-colors duration-100'
+                      : undefined
+                  }
                   strokeDasharray={
                     isActiveReveal
                       ? `${2.2 * strokeScale} ${2.2 * strokeScale}`
@@ -387,6 +394,50 @@ export function WorldMapStage({
                 />
               );
             })}
+
+            {/* Clickable dot markers for tiny / microstate countries in the 197 pool (Flag & Capital modes) */}
+            {showCountryLabelsOnHover &&
+              COUNTRIES.filter(
+                (c) =>
+                  isIn197Pool(c.name) &&
+                  c.bbox.width < 3.6 &&
+                  c.bbox.height < 3.6
+              ).map((country) => {
+                const placed = placedMap.get(country.id);
+                const isActiveReveal = activeReveal?.countryId === country.id;
+                const isHovered = hoveredCountryId === country.id;
+                const r = isHovered
+                  ? Math.max(2.3, 4.4 * strokeScale)
+                  : Math.max(1.8, 3.2 * strokeScale);
+
+                let fill = '#FFFFFF';
+                let stroke = '#6E88A1';
+
+                if (placed && !isActiveReveal) {
+                  fill = placed.swatch.fill;
+                  stroke = placed.swatch.accent;
+                } else if (isActiveReveal) {
+                  fill = activeReveal.swatch.fill;
+                  stroke = activeReveal.swatch.accent;
+                } else if (isHovered) {
+                  fill = '#DCECF9';
+                  stroke = '#42739C';
+                }
+
+                return (
+                  <circle
+                    key={`marker-${country.id}`}
+                    data-country-id={country.id}
+                    cx={country.anchor.x}
+                    cy={country.anchor.y}
+                    r={r}
+                    fill={fill}
+                    stroke={stroke}
+                    strokeWidth={Math.max(0.45, 0.95 * strokeScale)}
+                    className="transition-all duration-100"
+                  />
+                );
+              })}
           </g>
         )}
 

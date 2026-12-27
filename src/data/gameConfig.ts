@@ -237,6 +237,10 @@ const REGIONAL_TINY_EXCLUDE = new Set([
   'St. Helena',
 ]);
 
+export function isIn197Pool(name: string): boolean {
+  return !NON_197_TERRITORIES.has(name);
+}
+
 export function filterCountries(
   all: CountryDatum[],
   region: RegionFilter
