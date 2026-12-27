@@ -174,13 +174,18 @@ const fitCollection = {
   features: visibleCountryFeatures,
 };
 
-const projection = geoNaturalEarth1().fitExtent(
-  [
-    [16, 12],
-    [VB_WIDTH - 16, VB_HEIGHT - 10],
-  ],
-  fitCollection
-);
+// Standard atlas centering: rotate 11.5° east so the cut runs through 168.5°W (open Pacific),
+// keeping Samoa, Tonga, Fiji, Tuvalu, Kiribati & eastern Russia cleanly together on the RIGHT side
+// and leaving the bottom-left empty for the country prompt card.
+const projection = geoNaturalEarth1()
+  .rotate([-11.5, 0])
+  .fitExtent(
+    [
+      [16, 12],
+      [VB_WIDTH - 16, VB_HEIGHT - 10],
+    ],
+    fitCollection
+  );
 
 const pathGen = geoPath(projection);
 

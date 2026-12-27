@@ -19,6 +19,7 @@ import {
   PASTEL_PALETTE,
   getRegionViewBox,
 } from '../data/gameConfig';
+import { wrappedDx } from '../utils/scoring';
 import type {
   DifficultyMode,
   GameMode,
@@ -226,11 +227,18 @@ export function WorldMapStage({
     return COUNTRIES.find((c) => c.id === activeReveal.countryId) || null;
   }, [activeReveal]);
 
+  const revealWrappedDx = activeReveal
+    ? wrappedDx(activeReveal.guess.x, activeReveal.actual.x)
+    : 0;
+  const revealLineEndX = activeReveal
+    ? activeReveal.guess.x - revealWrappedDx
+    : 0;
+
   const revealOffset = activeReveal
     ? isSlidingHome
       ? { x: 0, y: 0 }
       : {
-          x: activeReveal.guess.x - activeReveal.actual.x,
+          x: revealWrappedDx,
           y: activeReveal.guess.y - activeReveal.actual.y,
         }
     : null;
@@ -384,7 +392,7 @@ export function WorldMapStage({
               <line
                 x1={activeReveal.guess.x}
                 y1={activeReveal.guess.y}
-                x2={activeReveal.actual.x}
+                x2={revealLineEndX}
                 y2={activeReveal.actual.y}
                 stroke={activeReveal.swatch.accent}
                 strokeWidth={Math.max(0.7, 1.8 * strokeScale)}

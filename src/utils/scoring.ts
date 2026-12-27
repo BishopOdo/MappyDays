@@ -1,9 +1,21 @@
-import type { CountryDatum } from '../data/countries.generated';
+import { MAP_VIEWBOX, type CountryDatum } from '../data/countries.generated';
 import type { ScoreTier } from '../types/game';
 
 export const MAX_SCORE_PER_COUNTRY = 1000;
 // Approximate km per SVG unit on our 1000px-wide Natural Earth projection (~40,075 km equator)
 const KM_PER_SVG_UNIT = 40.1;
+
+/**
+ * Shortest signed horizontal delta on a horizontally wrapping world map.
+ * E.g. dropping near the left edge for a country near the right edge wraps the short way!
+ */
+export function wrappedDx(fromX: number, toX: number): number {
+  let dx = fromX - toX;
+  const half = MAP_VIEWBOX.width / 2;
+  if (dx > half) dx -= MAP_VIEWBOX.width;
+  else if (dx < -half) dx += MAP_VIEWBOX.width;
+  return dx;
+}
 
 export interface ScoreOutcome {
   svgDistance: number;
@@ -20,7 +32,7 @@ export function evaluatePlacement(
   guessY: number,
   exactCountryHit = false
 ): ScoreOutcome {
-  const dx = guessX - country.anchor.x;
+  const dx = wrappedDx(guessX, country.anchor.x);
   const dy = guessY - country.anchor.y;
   const svgDistance = exactCountryHit ? 0 : Math.hypot(dx, dy);
   const kmDistance = Math.round(svgDistance * KM_PER_SVG_UNIT);

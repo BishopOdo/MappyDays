@@ -52,16 +52,16 @@ export function getRegionViewBox(region: RegionFilter): {
   switch (region) {
     case 'Europe':
       // Framed on Europe (Iceland to Ural/Cyprus, Scandinavia to Mediterranean)
-      return { x: 400, y: 32, width: 235, height: 170 };
+      return { x: 365, y: 28, width: 235, height: 170 };
     case 'Americas':
       // North & South America (Alaska/Greenland down to Tierra del Fuego)
-      return { x: 145, y: 20, width: 355, height: 465 };
+      return { x: 105, y: 18, width: 365, height: 470 };
     case 'Africa':
       // Africa + Madagascar with slight Mediterranean context
-      return { x: 420, y: 148, width: 255, height: 272 };
+      return { x: 380, y: 146, width: 255, height: 278 };
     case 'Asia & Oceania':
-      // Middle East through East Asia, Australia & New Zealand
-      return { x: 540, y: 80, width: 460, height: 400 };
+      // Middle East through East Asia, Australia, New Zealand & Pacific islands
+      return { x: 505, y: 78, width: 495, height: 405 };
     case 'classic':
     case 'world':
     default:
