@@ -685,31 +685,35 @@ export function WorldMapStage({
             );
           })()}
 
-        {/* Interactive ghost country outline (Outline mode only) */}
-        {phase === 'playing' && mode === 'outline' && currentCountry && activeGhostTranslate && (
-          <g
-            transform={activeGhostTranslate}
-            pointerEvents="none"
-            filter="url(#soft-shadow)"
-            opacity={isDraggingFromCard ? 0.95 : 0.8}
-          >
-            <path
-              d={currentCountry.d}
-              fill={currentSwatch.fill}
-              stroke={currentSwatch.accent}
-              strokeWidth={Math.max(0.45, 1.2 * strokeScale)}
-              strokeLinejoin="round"
-            />
-            <circle
-              cx={currentCountry.anchor.x}
-              cy={currentCountry.anchor.y}
-              r={Math.max(1.0, 2.6 * strokeScale)}
-              fill="#FFFFFF"
-              stroke={currentSwatch.accent}
-              strokeWidth={Math.max(0.4, 1.0 * strokeScale)}
-            />
-          </g>
-        )}
+        {/* Interactive translucent ghost country outline (Outline mode only, hidden when lens is active) */}
+        {phase === 'playing' &&
+          mode === 'outline' &&
+          !effectiveLensZone &&
+          currentCountry &&
+          activeGhostTranslate && (
+            <g
+              transform={activeGhostTranslate}
+              pointerEvents="none"
+              filter="url(#soft-shadow)"
+            >
+              <path
+                d={currentCountry.d}
+                fill={currentSwatch.fill}
+                fillOpacity={0.52}
+                stroke={currentSwatch.accent}
+                strokeWidth={Math.max(0.45, 1.2 * strokeScale)}
+                strokeLinejoin="round"
+              />
+              <circle
+                cx={currentCountry.anchor.x}
+                cy={currentCountry.anchor.y}
+                r={Math.max(1.0, 2.6 * strokeScale)}
+                fill="#FFFFFF"
+                stroke={currentSwatch.accent}
+                strokeWidth={Math.max(0.4, 1.0 * strokeScale)}
+              />
+            </g>
+          )}
       </svg>
 
       {/* Floating country-name pill on hover/drag for Flag Drop & Capital Drop (works great on touch too!) */}

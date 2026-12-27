@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, X } from 'lucide-react';
 import {
   COUNTRIES,
@@ -74,6 +74,7 @@ export function MagnifierLens({
   zoomWidth = 86,
 }: MagnifierLensProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const [lensHoverPoint, setLensHoverPoint] = useState<{ x: number; y: number } | null>(null);
   const panDirRef = useRef<{ dx: number; dy: number } | null>(null);
   const panRafRef = useRef<number | null>(null);
   const onPanRef = useRef(onPan);
@@ -191,6 +192,9 @@ export function MagnifierLens({
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
     if (isDraggingFromCard) return;
+    if (mode === 'outline') {
+      setLensHoverPoint(clientToSvg(e.clientX, e.clientY));
+    }
     if (showCountryLabelsOnHover) {
       onHoverCountry(getCountryIdAtPoint(e.clientX, e.clientY));
     }
@@ -214,8 +218,10 @@ export function MagnifierLens({
   };
 
   const ghostSvgPoint =
-    mode === 'outline' && isDraggingFromCard && externalPointer
-      ? clientToSvg(externalPointer.clientX, externalPointer.clientY)
+    mode === 'outline'
+      ? isDraggingFromCard && externalPointer
+        ? clientToSvg(externalPointer.clientX, externalPointer.clientY)
+        : lensHoverPoint
       : null;
 
   const arrowBtnClass =
@@ -254,6 +260,7 @@ export function MagnifierLens({
         }}
         onPointerLeave={() => {
           stopPan();
+          setLensHoverPoint(null);
           if (!pinned) onMouseLeaveLens();
         }}
       >
@@ -388,22 +395,31 @@ export function MagnifierLens({
               </g>
             )}
 
-            {/* Dragged outline ghost inside lens */}
+            {/* Translucent outline ghost inside lens (automatically clipped to circle!) */}
             {mode === 'outline' && currentCountry && ghostSvgPoint && (
               <g
                 transform={`translate(${ghostSvgPoint.x - currentCountry.anchor.x}, ${
                   ghostSvgPoint.y - currentCountry.anchor.y
                 })`}
                 pointerEvents="none"
-                opacity={0.9}
               >
                 <path
                   d={currentCountry.d}
                   fill={currentSwatch.fill}
+                  fillOpacity={0.5}
                   stroke={currentSwatch.accent}
-                  strokeWidth={1.5}
+                  strokeWidth={1.6}
                   vectorEffect="non-scaling-stroke"
                   strokeLinejoin="round"
+                />
+                <circle
+                  cx={currentCountry.anchor.x}
+                  cy={currentCountry.anchor.y}
+                  r={3.2 * svgUnitsPerPx}
+                  fill="#FFFFFF"
+                  stroke={currentSwatch.accent}
+                  strokeWidth={1.4}
+                  vectorEffect="non-scaling-stroke"
                 />
               </g>
             )}
