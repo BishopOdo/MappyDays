@@ -739,15 +739,15 @@ export function WorldMapStage({
               style={{ left: ptr.clientX, top: ptr.clientY }}
             >
               {/* Flag or capital floating above cursor */}
-              <div className="absolute bottom-3.5 left-0 -translate-x-1/2">
+              <div className="absolute bottom-3.5 left-0 w-max -translate-x-1/2">
                 {mode === 'flag' && flagUrl ? (
                   <img
                     src={flagUrl}
                     alt="Flag cursor"
-                    className="h-9 w-14 rounded-lg border-2 border-white object-cover opacity-95 shadow-lg"
+                    className="block h-9 w-14 max-w-none shrink-0 rounded-lg border-2 border-white object-cover opacity-95 shadow-lg"
                   />
                 ) : (
-                  <div className="flex items-center gap-1.5 rounded-full border border-[#DCE6F0] bg-white/95 px-3 py-1 text-xs font-bold whitespace-nowrap text-[#2B3544] shadow-lg">
+                  <div className="flex w-max items-center gap-1.5 rounded-full border border-[#DCE6F0] bg-white/95 px-3 py-1 text-xs font-bold whitespace-nowrap text-[#2B3544] shadow-lg">
                     <Landmark className="h-3.5 w-3.5 text-[#689EC4]" />
                     {getCapitalsLabel(currentCountry.id) || 'Capital'}
                   </div>
@@ -756,7 +756,7 @@ export function WorldMapStage({
 
               {/* Hovered country name floating right below cursor (never obscured by magnifier!) */}
               {hoveredCountry && (
-                <div className="absolute top-4 left-0 -translate-x-1/2 rounded-full border border-[#B8CEE0] bg-white/96 px-3 py-0.5 text-xs font-extrabold whitespace-nowrap text-[#2B3544] shadow-md">
+                <div className="absolute top-4 left-0 w-max -translate-x-1/2 rounded-full border border-[#B8CEE0] bg-white/96 px-3 py-0.5 text-xs font-extrabold whitespace-nowrap text-[#2B3544] shadow-md">
                   {hoveredCountry.name}
                 </div>
               )}
