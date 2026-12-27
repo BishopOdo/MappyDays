@@ -1,5 +1,14 @@
-import { RotateCcw, SlidersHorizontal, Sparkles, Trophy } from 'lucide-react';
+import { useState } from 'react';
+import {
+  Check,
+  RotateCcw,
+  Share2,
+  SlidersHorizontal,
+  Sparkles,
+  Trophy,
+} from 'lucide-react';
 import { getCapitalsLabel, getFlagUrl } from '../data/countryMeta';
+import { buildShareText, getDailyNumber } from '../utils/daily';
 import { MAX_SCORE_PER_COUNTRY, formatDistance } from '../utils/scoring';
 import type { PlacementResult } from '../types/game';
 
@@ -9,6 +18,9 @@ interface SummaryOverlayProps {
   bestScore: number | null;
   isNewBest: boolean;
   isTimed: boolean;
+  isDaily: boolean;
+  modeLabel: string;
+  dailyDateKey?: string;
   onPlayAgain: () => void;
   onChangeMode: () => void;
 }
@@ -19,9 +31,14 @@ export function SummaryOverlay({
   bestScore,
   isNewBest,
   isTimed,
+  isDaily,
+  modeLabel,
+  dailyDateKey,
   onPlayAgain,
   onChangeMode,
 }: SummaryOverlayProps) {
+  const [copied, setCopied] = useState(false);
+
   const maxTotal = Math.max(1, results.length) * MAX_SCORE_PER_COUNTRY;
   const accuracyPct =
     results.length > 0 ? Math.round((totalScore / maxTotal) * 100) : 0;
@@ -31,13 +48,52 @@ export function SummaryOverlay({
           results.reduce((acc, r) => acc + r.kmDistance, 0) / results.length
         )
       : 0;
-  const perfectCount = results.filter((r) => r.score === MAX_SCORE_PER_COUNTRY).length;
+  const perfectCount = results.filter(
+    (r) => r.score === MAX_SCORE_PER_COUNTRY
+  ).length;
 
   const sorted = [...results].sort((a, b) => b.score - a.score);
 
+  const handleShare = async () => {
+    const text = buildShareText({
+      results,
+      totalScore,
+      isDaily,
+      isTimed,
+      modeLabel,
+      dateKey: dailyDateKey,
+    });
+
+    // Prefer native share sheet on mobile/tablets when available
+    if (typeof navigator !== 'undefined' && navigator.share) {
+      try {
+        await navigator.share({ text });
+        return;
+      } catch {
+        // User cancelled or share failed — fall through to clipboard
+      }
+    }
+
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2200);
+    } catch {
+      // Fallback for older browsers
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2200);
+    }
+  };
+
   return (
     <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center p-4 sm:p-6">
-      <div className="pointer-events-auto animate-float-in flex max-h-[88vh] w-full max-w-lg flex-col gap-4 rounded-[32px] border border-[#DCE6F0] bg-white/92 p-6 shadow-[0_24px_64px_-20px_rgba(48,74,102,0.24)] backdrop-blur-lg sm:p-7">
+      <div className="pointer-events-auto animate-float-in flex max-h-[90vh] w-full max-w-lg flex-col gap-3.5 rounded-[32px] border border-[#DCE6F0] bg-white/92 p-6 shadow-[0_24px_64px_-20px_rgba(48,74,102,0.24)] backdrop-blur-lg sm:p-7">
         {/* Top celebratory header */}
         <div className="flex flex-col items-center gap-1.5 text-center">
           <div className="flex items-center gap-1.5 rounded-full border border-[#F0E1B6] bg-[#FDF6E2] px-3 py-1 text-[11px] font-bold text-[#9C7824]">
@@ -49,7 +105,11 @@ export function SummaryOverlay({
             ) : (
               <>
                 <Trophy className="h-3.5 w-3.5" />
-                {isTimed ? "Time's up!" : 'Round complete'}
+                {isDaily
+                  ? `Daily Challenge #${getDailyNumber(dailyDateKey)}`
+                  : isTimed
+                    ? "Time's up!"
+                    : 'Round complete'}
               </>
             )}
           </div>
@@ -96,11 +156,42 @@ export function SummaryOverlay({
           </div>
         </div>
 
+        {/* Share Results CTA */}
+        <button
+          type="button"
+          onClick={handleShare}
+          className={`flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl border px-4 py-2.5 text-xs font-bold shadow-xs transition active:scale-[0.98] ${
+            copied
+              ? 'border-[#A6C9B6] bg-[#EBF7F0] text-[#2F5E45]'
+              : 'border-[#E8D7B0] bg-[#FFF8E8] text-[#8F651A] hover:bg-[#FFF2D4]'
+          }`}
+        >
+          {copied ? (
+            <>
+              <Check className="h-4 w-4" />
+              Copied results to clipboard!
+            </>
+          ) : (
+            <>
+              <Share2 className="h-4 w-4" />
+              Share results
+            </>
+          )}
+        </button>
+
         {/* Country breakdown list */}
         <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto pr-1">
           {sorted.map((item) => {
             const flagUrl = getFlagUrl(item.countryId);
             const caps = getCapitalsLabel(item.countryId);
+            const modeTag =
+              item.mode && isDaily
+                ? item.mode === 'flag'
+                  ? 'Flag'
+                  : item.mode === 'capital'
+                    ? 'Capital'
+                    : 'Outline'
+                : null;
             return (
               <div
                 key={`${item.countryId}-${item.placedAt}`}
@@ -123,9 +214,16 @@ export function SummaryOverlay({
                     />
                   )}
                   <div className="min-w-0">
-                    <p className="truncate text-xs font-bold text-[#2E3C4D]">
-                      {item.countryName}
-                    </p>
+                    <div className="flex items-center gap-1.5">
+                      <p className="truncate text-xs font-bold text-[#2E3C4D]">
+                        {item.countryName}
+                      </p>
+                      {modeTag && (
+                        <span className="shrink-0 rounded-full bg-[#EDF3F8] px-1.5 py-0.2 text-[9px] font-bold text-[#5C738A] uppercase">
+                          {modeTag}
+                        </span>
+                      )}
+                    </div>
                     <p className="truncate text-[10px] font-medium text-[#7C8FA3]">
                       {caps ? `${caps} · ` : ''}
                       {formatDistance(item.kmDistance)}
@@ -147,7 +245,7 @@ export function SummaryOverlay({
         </div>
 
         {/* Actions */}
-        <div className="grid grid-cols-2 gap-2.5 pt-1">
+        <div className="grid grid-cols-2 gap-2.5 pt-0.5">
           <button
             type="button"
             onClick={onChangeMode}

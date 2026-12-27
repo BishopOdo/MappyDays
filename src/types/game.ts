@@ -2,6 +2,11 @@ export type GamePhase = 'menu' | 'playing' | 'summary';
 
 export type GameMode = 'outline' | 'flag' | 'capital';
 
+export interface RoundQuestion {
+  countryId: string;
+  mode: GameMode;
+}
+
 export type DifficultyMode = 'normal' | 'easy';
 
 export type RoundLengthOption = 10 | 20 | 50 | 100 | 197 | 'timed';
@@ -31,6 +36,7 @@ export interface PlacementResult {
   countryId: string;
   countryName: string;
   region: string;
+  mode?: GameMode;
   guess: { x: number; y: number };
   actual: { x: number; y: number };
   svgDistance: number;

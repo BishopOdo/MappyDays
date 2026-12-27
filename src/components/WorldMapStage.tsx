@@ -597,8 +597,10 @@ export function WorldMapStage({
 
         {/* Prominent country name callout (+ flag or capital) on misses in Flag / Capital modes */}
         {activeReveal &&
-          (mode === 'flag' || mode === 'capital') &&
+          ((activeReveal.mode ?? mode) === 'flag' ||
+            (activeReveal.mode ?? mode) === 'capital') &&
           activeReveal.score < 1000 && (() => {
+            const revealMode = activeReveal.mode ?? mode;
             const clampedX = Math.min(
               vb.x + vb.width - 14 * strokeScale,
               Math.max(vb.x + 14 * strokeScale, activeReveal.actual.x)
@@ -614,9 +616,11 @@ export function WorldMapStage({
               activeReveal.actual.y - 12 * strokeScale
             );
             const revealFlagUrl =
-              mode === 'flag' ? getFlagUrl(activeReveal.countryId) : null;
+              revealMode === 'flag' ? getFlagUrl(activeReveal.countryId) : null;
             const revealCapital =
-              mode === 'capital' ? getCapitalsLabel(activeReveal.countryId) : '';
+              revealMode === 'capital'
+                ? getCapitalsLabel(activeReveal.countryId)
+                : '';
             const flagW = 24 * strokeScale;
             const flagH = 16 * strokeScale;
             const flagX =
@@ -653,7 +657,7 @@ export function WorldMapStage({
                   {activeReveal.countryName}
                 </text>
 
-                {mode === 'flag' && revealFlagUrl && (
+                {revealMode === 'flag' && revealFlagUrl && (
                   <g>
                     <rect
                       x={flagX - 1.2 * strokeScale}
@@ -676,7 +680,7 @@ export function WorldMapStage({
                   </g>
                 )}
 
-                {mode === 'capital' && revealCapital && (
+                {revealMode === 'capital' && revealCapital && (
                   <text
                     x={clampedX}
                     y={labelY + 13 * strokeScale}

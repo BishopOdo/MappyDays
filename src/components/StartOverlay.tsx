@@ -1,17 +1,20 @@
-import { Flag, Globe2, Landmark, Layers, Play, Timer, Trophy } from 'lucide-react';
+import { CalendarDays, CheckCircle2, Flag, Globe2, Landmark, Layers, Play, Timer, Trophy } from 'lucide-react';
 import {
   GAME_MODE_OPTIONS,
   REGION_OPTIONS,
   ROUND_LENGTH_OPTIONS,
 } from '../data/gameConfig';
+import { getDailyNumber } from '../utils/daily';
 import type { DifficultyMode, GameMode, GameSettings } from '../types/game';
 
 interface StartOverlayProps {
   settings: GameSettings;
   availableCount: number;
   bestScore: number | null;
+  dailyBest: number | null;
   onChangeSettings: (next: GameSettings) => void;
   onStart: () => void;
+  onStartDaily: () => void;
 }
 
 const DIFFICULTY_OPTIONS: {
@@ -27,9 +30,12 @@ export function StartOverlay({
   settings,
   availableCount,
   bestScore,
+  dailyBest,
   onChangeSettings,
   onStart,
+  onStartDaily,
 }: StartOverlayProps) {
+  const dailyNumber = getDailyNumber();
   const isTimed = settings.roundLength === 'timed';
   const effectiveLength =
     settings.roundLength === 'timed'
@@ -57,6 +63,37 @@ export function StartOverlay({
             Place outlines, match flags, or pinpoint capitals across the world map.
           </p>
         </div>
+
+        {/* Daily Challenge banner card */}
+        <button
+          type="button"
+          onClick={onStartDaily}
+          className="group flex w-full cursor-pointer items-center justify-between gap-3 rounded-2xl border border-[#E8D7B0] bg-gradient-to-r from-[#FFF8E8] via-[#FEF3EE] to-[#EFF7F2] px-4 py-3 text-left shadow-xs transition hover:border-[#D9BE80] hover:shadow-sm active:scale-[0.99]"
+        >
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#EBD8AD] bg-white/90 text-[#A87A24] shadow-xs">
+              <CalendarDays className="h-5 w-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-extrabold text-[#3B3326]">
+                  Daily Challenge #{dailyNumber}
+                </span>
+                {dailyBest !== null && (
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#4C8A6A]" />
+                )}
+              </div>
+              <p className="truncate text-[11px] font-medium text-[#7A6B52]">
+                {dailyBest !== null
+                  ? `Today's best: ${dailyBest.toLocaleString()} / 20,000 · Replay?`
+                  : '20 mixed questions · All 197 · Same for everyone today'}
+              </p>
+            </div>
+          </div>
+          <span className="shrink-0 rounded-full bg-[#3D5268] px-3 py-1.5 text-[11px] font-bold text-white transition group-hover:bg-[#2E4054]">
+            Play
+          </span>
+        </button>
 
         {/* Game mode selector */}
         <div className="flex flex-col gap-1.5">

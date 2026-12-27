@@ -10,6 +10,11 @@ import {
 } from 'lucide-react';
 import { COUNTRIES, type CountryDatum } from './data/countries.generated';
 import { filterCountries, pickSwatch, shuffle } from './data/gameConfig';
+import {
+  buildDailyChallenge,
+  getDailyNumber,
+  getTodayKey,
+} from './utils/daily';
 import { evaluatePlacement, MAX_SCORE_PER_COUNTRY } from './utils/scoring';
 import {
   playPickupSound,
@@ -21,19 +26,30 @@ import { CountryPromptCard, WorldMapStage } from './components/WorldMapStage';
 import { StartOverlay } from './components/StartOverlay';
 import { SummaryOverlay } from './components/SummaryOverlay';
 import { CelebrationBurst } from './components/CelebrationBurst';
-import type { GamePhase, GameSettings, PlacementResult } from './types/game';
+import type {
+  GameMode,
+  GamePhase,
+  GameSettings,
+  PlacementResult,
+} from './types/game';
 
 const STORAGE_BEST_PREFIX = 'mappydays:best:v3:';
+const STORAGE_DAILY_PREFIX = 'mappydays:daily:v1:';
 const STORAGE_MUTED_KEY = 'mappydays:muted';
 const TIMED_START_SECONDS = 60;
+
+interface DeckItem {
+  country: CountryDatum;
+  mode: GameMode;
+}
 
 function bestKey(settings: GameSettings): string {
   return `${STORAGE_BEST_PREFIX}${settings.mode}:${settings.difficulty}:${settings.region}:${settings.roundLength}`;
 }
 
-function readBestScore(settings: GameSettings): number | null {
+function readNumber(key: string): number | null {
   try {
-    const raw = localStorage.getItem(bestKey(settings));
+    const raw = localStorage.getItem(key);
     if (!raw) return null;
     const n = Number(raw);
     return Number.isFinite(n) ? n : null;
@@ -42,9 +58,9 @@ function readBestScore(settings: GameSettings): number | null {
   }
 }
 
-function saveBestScore(settings: GameSettings, score: number) {
+function writeNumber(key: string, value: number) {
   try {
-    localStorage.setItem(bestKey(settings), String(score));
+    localStorage.setItem(key, String(value));
   } catch {
     // Ignore storage quota errors
   }
@@ -52,6 +68,8 @@ function saveBestScore(settings: GameSettings, score: number) {
 
 export default function App() {
   const [phase, setPhase] = useState<GamePhase>('menu');
+  const [isDaily, setIsDaily] = useState(false);
+  const [dailyDateKey, setDailyDateKey] = useState(() => getTodayKey());
   const [settings, setSettings] = useState<GameSettings>({
     mode: 'outline',
     difficulty: 'normal',
@@ -66,7 +84,7 @@ export default function App() {
     }
   });
 
-  const [deck, setDeck] = useState<CountryDatum[]>([]);
+  const [deck, setDeck] = useState<DeckItem[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [results, setResults] = useState<PlacementResult[]>([]);
   const [activeReveal, setActiveReveal] = useState<PlacementResult | null>(null);
@@ -81,7 +99,6 @@ export default function App() {
     y: number;
   } | null>(null);
 
-  // Drag-from-card state
   const [isDraggingFromCard, setIsDraggingFromCard] = useState(false);
   const [externalPointer, setExternalPointer] = useState<{
     clientX: number;
@@ -120,13 +137,24 @@ export default function App() {
     [settings.region]
   );
 
-  const isTimed = settings.roundLength === 'timed';
-  const bestScore = useMemo(
-    () => readBestScore(settings),
-    [settings, isNewBest, phase]
+  const isTimed = !isDaily && settings.roundLength === 'timed';
+  const effectiveRegion = isDaily ? 'world' : settings.region;
+  const effectiveDifficulty = isDaily ? 'normal' : settings.difficulty;
+
+  const dailyBest = useMemo(
+    () => readNumber(`${STORAGE_DAILY_PREFIX}${getTodayKey()}`),
+    [isNewBest, phase]
   );
 
-  const currentCountry = deck[currentIndex] ?? null;
+  const bestScore = useMemo(() => {
+    if (isDaily) return readNumber(`${STORAGE_DAILY_PREFIX}${dailyDateKey}`);
+    return readNumber(bestKey(settings));
+  }, [dailyDateKey, isDaily, isNewBest, phase, settings]);
+
+  const currentItem = deck[currentIndex] ?? null;
+  const currentCountry = currentItem?.country ?? null;
+  const currentMode: GameMode = currentItem?.mode ?? settings.mode;
+
   const currentSwatch = useMemo(() => {
     if (!currentCountry) return pickSwatch(0, 'default');
     return pickSwatch(currentIndex, currentCountry.id);
@@ -151,9 +179,12 @@ export default function App() {
   const finishRound = useCallback(
     (finalScore: number) => {
       clearTimers();
-      const prevBest = readBestScore(settings);
+      const key = isDaily
+        ? `${STORAGE_DAILY_PREFIX}${dailyDateKey}`
+        : bestKey(settings);
+      const prevBest = readNumber(key);
       if (prevBest === null || finalScore > prevBest) {
-        saveBestScore(settings, finalScore);
+        writeNumber(key, finalScore);
         setIsNewBest(true);
       } else {
         setIsNewBest(false);
@@ -165,10 +196,9 @@ export default function App() {
       setPhase('summary');
       playSummarySound(muted);
     },
-    [muted, settings]
+    [dailyDateKey, isDaily, muted, settings]
   );
 
-  // Countdown timer for 60s Blitz mode
   useEffect(() => {
     if (phase !== 'playing' || !isTimed) return;
     const interval = window.setInterval(() => {
@@ -208,8 +238,11 @@ export default function App() {
         nextSettings.roundLength === 'timed'
           ? filtered.length
           : Math.min(nextSettings.roundLength, filtered.length);
-      const picked = shuffle(filtered).slice(0, count);
+      const picked = shuffle(filtered)
+        .slice(0, count)
+        .map((country) => ({ country, mode: nextSettings.mode }));
 
+      setIsDaily(false);
       setSettings(nextSettings);
       setDeck(picked);
       setCurrentIndex(0);
@@ -229,6 +262,30 @@ export default function App() {
     [muted, settings]
   );
 
+  const startDaily = useCallback(() => {
+    clearTimers();
+    const today = getTodayKey();
+    const pool197 = filterCountries(COUNTRIES, 'world');
+    const dailyQuestions = buildDailyChallenge(pool197, today);
+
+    setIsDaily(true);
+    setDailyDateKey(today);
+    setDeck(dailyQuestions);
+    setCurrentIndex(0);
+    setResults([]);
+    setActiveReveal(null);
+    setIsSlidingHome(false);
+    setShowHint(false);
+    setStreak(0);
+    setIsNewBest(false);
+    setTimeLeft(TIMED_START_SECONDS);
+    setCelebration(null);
+    setIsDraggingFromCard(false);
+    setExternalPointer(null);
+    setPhase('playing');
+    playPickupSound(muted);
+  }, [muted]);
+
   const handlePlace = useCallback(
     (
       x: number,
@@ -238,7 +295,7 @@ export default function App() {
     ) => {
       if (phase !== 'playing' || !currentCountry) return;
 
-      const isBorderMode = settings.mode === 'flag' || settings.mode === 'capital';
+      const isBorderMode = currentMode === 'flag' || currentMode === 'capital';
       const exactCountryHit = isBorderMode && hitCountryId === currentCountry.id;
 
       const outcome = evaluatePlacement(
@@ -264,6 +321,7 @@ export default function App() {
         countryId: currentCountry.id,
         countryName: currentCountry.name,
         region: currentCountry.region,
+        mode: currentMode,
         guess: { x, y },
         actual: { x: currentCountry.anchor.x, y: currentCountry.anchor.y },
         svgDistance: outcome.svgDistance,
@@ -285,7 +343,6 @@ export default function App() {
       setStreak((prev) => (outcome.score >= 820 ? prev + 1 : 0));
       playPlacementSound(muted, outcome.score);
 
-      // Confetti & star burst fanfare for a PERFECT 1000-pt drop!
       if (outcome.score === MAX_SCORE_PER_COUNTRY) {
         setCelebration({ id: now, x: screenPercent.x, y: screenPercent.y });
         if (celebrationTimerRef.current !== null) {
@@ -296,7 +353,6 @@ export default function App() {
         }, 1400);
       }
 
-      // Slide the placed country smoothly home in the background
       if (slideStartTimerRef.current !== null) {
         window.clearTimeout(slideStartTimerRef.current);
       }
@@ -306,7 +362,6 @@ export default function App() {
       slideStartTimerRef.current = window.setTimeout(() => {
         setIsSlidingHome(true);
       }, 60);
-      // Keep the reveal & correct-country label visible longer on misses in Flag/Capital modes
       const revealDurationMs =
         isBorderMode && outcome.score < MAX_SCORE_PER_COUNTRY ? 2600 : 1250;
       slideClearTimerRef.current = window.setTimeout(() => {
@@ -314,12 +369,15 @@ export default function App() {
         setIsSlidingHome(false);
       }, revealDurationMs);
 
-      // Auto-advance immediately to the next country (or end round after a brief beat to watch the last slide!)
       const nextIndex = currentIndex + 1;
       if (nextIndex >= deck.length) {
         if (isTimed) {
-          // Reshuffle for endless timed blitz if the player finishes the whole pool!
-          setDeck(shuffle(filterCountries(COUNTRIES, settings.region)));
+          setDeck(
+            shuffle(filterCountries(COUNTRIES, settings.region)).map((c) => ({
+              country: c,
+              mode: settings.mode,
+            }))
+          );
           setCurrentIndex(0);
         } else {
           finishTimerRef.current = window.setTimeout(() => {
@@ -333,6 +391,7 @@ export default function App() {
     [
       currentCountry,
       currentIndex,
+      currentMode,
       currentSwatch,
       deck.length,
       finishRound,
@@ -344,7 +403,6 @@ export default function App() {
     ]
   );
 
-  // Keyboard shortcut: H toggles continent hint
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (phase === 'playing' && e.key.toLowerCase() === 'h') {
@@ -355,7 +413,6 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [phase]);
 
-  // Global pointer tracking when dragging from the prompt card
   useEffect(() => {
     if (!isDraggingFromCard) return;
 
@@ -391,14 +448,17 @@ export default function App() {
     playPickupSound(muted);
   };
 
+  const modeLabel = isDaily
+    ? `Daily #${getDailyNumber(dailyDateKey)}`
+    : `${settings.mode === 'flag' ? 'Flag Drop' : settings.mode === 'capital' ? 'Capital Drop' : `Outline (${settings.difficulty})`} · ${settings.region === 'world' ? 'All 197' : settings.region}`;
+
   return (
     <div className="ocean-canvas relative h-screen w-screen overflow-hidden">
-      {/* Full-bleed interactive map */}
       <WorldMapStage
         phase={phase}
-        mode={settings.mode}
-        difficulty={settings.difficulty}
-        region={settings.region}
+        mode={currentMode}
+        difficulty={effectiveDifficulty}
+        region={effectiveRegion}
         currentCountry={currentCountry}
         currentSwatch={currentSwatch}
         placedMap={placedMap}
@@ -409,7 +469,6 @@ export default function App() {
         onPlace={handlePlace}
       />
 
-      {/* Confetti & star burst on PERFECT 1000-pt drop */}
       {celebration && (
         <CelebrationBurst
           id={celebration.id}
@@ -418,10 +477,8 @@ export default function App() {
         />
       )}
 
-      {/* Top floating HUD */}
       {phase !== 'menu' && (
         <header className="pointer-events-none absolute top-0 right-0 left-0 z-10 flex items-center justify-between gap-3 p-3 sm:p-4">
-          {/* Left: MappyDays brand / home */}
           <button
             type="button"
             onClick={() => {
@@ -439,20 +496,24 @@ export default function App() {
             </span>
           </button>
 
-          {/* Center: progress OR countdown timer */}
           <div className="pointer-events-auto flex items-center gap-2.5 rounded-2xl border border-[#DCE6F0] bg-white/88 px-3.5 py-2 shadow-sm backdrop-blur-md">
+            {isDaily && (
+              <span className="rounded-full bg-[#FFF3D6] px-2 py-0.5 text-[10px] font-bold text-[#946B1E] uppercase">
+                Daily #{getDailyNumber(dailyDateKey)}
+              </span>
+            )}
             <span
               className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
-                settings.mode === 'flag'
+                currentMode === 'flag'
                   ? 'bg-[#EDF4FC] text-[#355A82]'
-                  : settings.mode === 'capital'
+                  : currentMode === 'capital'
                     ? 'bg-[#F4EEFB] text-[#6A57A3]'
-                    : settings.difficulty === 'normal'
+                    : effectiveDifficulty === 'normal'
                       ? 'bg-[#FDF1EF] text-[#8E4B45]'
                       : 'bg-[#EDF7F1] text-[#3F7659]'
               }`}
             >
-              {settings.mode === 'outline' ? settings.difficulty : settings.mode}
+              {currentMode === 'outline' ? effectiveDifficulty : currentMode}
             </span>
 
             {isTimed ? (
@@ -473,13 +534,13 @@ export default function App() {
                 </span>
                 {deck.length <= 20 && (
                   <div className="hidden items-center gap-1 sm:flex">
-                    {deck.map((c, idx) => {
-                      const res = placedMap.get(c.id);
+                    {deck.map((item, idx) => {
+                      const res = placedMap.get(item.country.id);
                       const isCurrent =
                         idx === currentIndex && phase !== 'summary';
                       return (
                         <span
-                          key={c.id}
+                          key={item.country.id}
                           className={`h-2 rounded-full transition-all duration-300 ${
                             isCurrent ? 'w-4' : 'w-2'
                           }`}
@@ -499,7 +560,6 @@ export default function App() {
             )}
           </div>
 
-          {/* Right: score, streak, sound, restart */}
           <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2">
             {streak >= 2 && (
               <div className="hidden items-center gap-1 rounded-2xl border border-[#F3DCBF] bg-[#FEF4E7] px-2.5 py-2 text-xs font-bold text-[#B36B2C] shadow-xs sm:flex">
@@ -532,7 +592,7 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => startRound()}
+              onClick={() => (isDaily ? startDaily() : startRound())}
               aria-label="Restart round"
               title="Restart round"
               className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-2xl border border-[#DCE6F0] bg-white/85 text-[#53667A] shadow-sm backdrop-blur-md transition hover:bg-white hover:text-[#2B3544]"
@@ -556,11 +616,10 @@ export default function App() {
         </header>
       )}
 
-      {/* Floating Country Prompt Card */}
       {phase === 'playing' && currentCountry && (
         <div className="pointer-events-none absolute right-0 bottom-4 left-0 z-10 flex justify-center px-3 sm:right-auto sm:bottom-5 sm:left-5 sm:justify-start sm:px-0">
           <CountryPromptCard
-            mode={settings.mode}
+            mode={currentMode}
             country={currentCountry}
             swatch={currentSwatch}
             showHint={showHint}
@@ -572,18 +631,18 @@ export default function App() {
         </div>
       )}
 
-      {/* Menu Start Overlay */}
       {phase === 'menu' && (
         <StartOverlay
           settings={settings}
           availableCount={pool.length}
           bestScore={bestScore}
+          dailyBest={dailyBest}
           onChangeSettings={setSettings}
           onStart={() => startRound(settings)}
+          onStartDaily={startDaily}
         />
       )}
 
-      {/* Summary Overlay */}
       {phase === 'summary' && (
         <SummaryOverlay
           results={results}
@@ -591,7 +650,10 @@ export default function App() {
           bestScore={bestScore}
           isNewBest={isNewBest}
           isTimed={isTimed}
-          onPlayAgain={() => startRound(settings)}
+          isDaily={isDaily}
+          modeLabel={modeLabel}
+          dailyDateKey={dailyDateKey}
+          onPlayAgain={() => (isDaily ? startDaily() : startRound(settings))}
           onChangeMode={() => setPhase('menu')}
         />
       )}
