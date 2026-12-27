@@ -22,6 +22,7 @@ import {
   isIn197Pool,
 } from '../data/gameConfig';
 import { wrappedDx } from '../utils/scoring';
+import { MagnifierLens } from './MagnifierLens';
 import type {
   DifficultyMode,
   GameMode,
@@ -77,11 +78,19 @@ export function WorldMapStage({
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [hoverPoint, setHoverPoint] = useState<{ x: number; y: number } | null>(null);
   const [hoveredCountryId, setHoveredCountryId] = useState<string | null>(null);
-  const [activeZoomId, setActiveZoomId] = useState<string | null>(null);
-  const [pinnedZoomId, setPinnedZoomId] = useState<string | null>(null);
+  const [activeLensId, setActiveLensId] = useState<string | null>(null);
+  const [pinnedLensId, setPinnedLensId] = useState<string | null>(null);
+  const [lensCenter, setLensCenter] = useState<{ x: number; y: number }>({
+    x: 500,
+    y: 250,
+  });
+  const [lensScreenPos, setLensScreenPos] = useState<{ left: number; top: number }>({
+    left: typeof window !== 'undefined' ? window.innerWidth / 2 : 600,
+    top: typeof window !== 'undefined' ? window.innerHeight / 2 : 400,
+  });
 
   const isWorldView = region === 'classic' || region === 'world';
-  const baseVb = useMemo(() => {
+  const vb = useMemo(() => {
     if (phase === 'menu') {
       return {
         x: MAP_VIEWBOX.x,
@@ -93,84 +102,74 @@ export function WorldMapStage({
     return getRegionViewBox(region);
   }, [phase, region]);
 
-  const effectiveZoomId = pinnedZoomId ?? activeZoomId;
-  const targetVb = useMemo(() => {
-    if (phase === 'playing' && isWorldView && effectiveZoomId) {
-      const zone = AUTO_ZOOM_ZONES.find((z) => z.id === effectiveZoomId);
-      if (zone) return zone.viewBox;
-    }
-    return baseVb;
-  }, [baseVb, effectiveZoomId, isWorldView, phase]);
-
-  // Smoothly animate the SVG viewBox towards targetVb
-  const [vb, setVb] = useState(baseVb);
-  const vbRef = useRef(baseVb);
-  vbRef.current = vb;
-
-  useEffect(() => {
-    let rafId = 0;
-    const startVb = { ...vbRef.current };
-    const startTime = performance.now();
-    const duration = 260;
-
-    const tick = (now: number) => {
-      const t = Math.min(1, (now - startTime) / duration);
-      // Cubic ease-out
-      const ease = 1 - Math.pow(1 - t, 3);
-      const next = {
-        x: startVb.x + (targetVb.x - startVb.x) * ease,
-        y: startVb.y + (targetVb.y - startVb.y) * ease,
-        width: startVb.width + (targetVb.width - startVb.width) * ease,
-        height: startVb.height + (targetVb.height - startVb.height) * ease,
-      };
-      setVb(next);
-      if (t < 1) {
-        rafId = window.requestAnimationFrame(tick);
-      }
-    };
-
-    rafId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(rafId);
-  }, [targetVb.x, targetVb.y, targetVb.width, targetVb.height]);
+  const effectiveLensId = pinnedLensId ?? activeLensId;
+  const effectiveLensZone = useMemo(() => {
+    if (phase !== 'playing' || !isWorldView || !effectiveLensId) return null;
+    return AUTO_ZOOM_ZONES.find((z) => z.id === effectiveLensId) || null;
+  }, [effectiveLensId, isWorldView, phase]);
 
   useEffect(() => {
     if (phase !== 'playing') {
       setHoverPoint(null);
       setHoveredCountryId(null);
-      setActiveZoomId(null);
-      setPinnedZoomId(null);
+      setActiveLensId(null);
+      setPinnedLensId(null);
     }
   }, [phase]);
 
-  // Auto-zoom detection with hysteresis (avoids edge flicker!)
-  const updateAutoZoom = (pt: { x: number; y: number } | null) => {
-    if (!isWorldView || phase !== 'playing' || pinnedZoomId) return;
-    if (!pt) {
-      setActiveZoomId(null);
-      return;
+  const svgToClient = (svgX: number, svgY: number): { left: number; top: number } => {
+    const svg = svgRef.current;
+    if (!svg) {
+      return {
+        left: typeof window !== 'undefined' ? window.innerWidth / 2 : 600,
+        top: typeof window !== 'undefined' ? window.innerHeight / 2 : 400,
+      };
     }
-
-    if (activeZoomId) {
-      const curr = AUTO_ZOOM_ZONES.find((z) => z.id === activeZoomId);
-      if (curr) {
-        const pad = 12;
-        const stillInside =
-          pt.x >= curr.viewBox.x - pad &&
-          pt.x <= curr.viewBox.x + curr.viewBox.width + pad &&
-          pt.y >= curr.viewBox.y - pad &&
-          pt.y <= curr.viewBox.y + curr.viewBox.height + pad;
-        if (stillInside) return;
-      }
+    const ctm = svg.getScreenCTM();
+    if (!ctm) {
+      return { left: window.innerWidth / 2, top: window.innerHeight / 2 };
     }
+    const pt = svg.createSVGPoint();
+    pt.x = svgX;
+    pt.y = svgY;
+    const screenPt = pt.matrixTransform(ctm);
+    return { left: screenPt.x, top: screenPt.y };
+  };
 
-    let matched: string | null = null;
+  const openLens = (zoneId: string, pin = false) => {
+    const zone = AUTO_ZOOM_ZONES.find((z) => z.id === zoneId);
+    if (!zone) return;
+    setLensCenter({ x: zone.cx, y: zone.cy });
+    setLensScreenPos(svgToClient(zone.cx, zone.cy));
+    if (pin) {
+      setPinnedLensId(zoneId);
+      setActiveLensId(null);
+    } else {
+      setActiveLensId(zoneId);
+    }
+  };
+
+  const closeLens = () => {
+    setActiveLensId(null);
+    setPinnedLensId(null);
+  };
+
+  const panLens = (dx: number, dy: number) => {
+    setLensCenter((prev) => ({
+      x: Math.min(MAP_VIEWBOX.width - 20, Math.max(20, prev.x + dx)),
+      y: Math.min(MAP_VIEWBOX.height - 20, Math.max(20, prev.y + dy)),
+    }));
+  };
+
+  // Trigger opening the magnifying lens when hovering/dragging near one of the 4 dense hotspots
+  const checkHotspotTrigger = (pt: { x: number; y: number } | null) => {
+    if (!isWorldView || phase !== 'playing' || effectiveLensZone || !pt) return;
     for (const z of AUTO_ZOOM_ZONES) {
       if (Math.hypot(pt.x - z.cx, pt.y - z.cy) <= z.triggerRadius) {
-        matched = z.id;
-        break;
+        openLens(z.id, false);
+        return;
       }
     }
-    setActiveZoomId(matched);
   };
 
   const showBorders =
@@ -213,12 +212,12 @@ export function WorldMapStage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isDraggingFromCard, externalPointer, vb]);
 
-  // Also track hovered country & auto-zoom under dragged flag/capital/outline on touch & desktop!
+  // Also track hovered country & hotspot trigger under dragged flag/capital/outline
   useEffect(() => {
     if (isDraggingFromCard && externalPointer) {
       const pt = clientToSvg(externalPointer.clientX, externalPointer.clientY);
-      updateAutoZoom(pt);
-      if (showCountryLabelsOnHover) {
+      checkHotspotTrigger(pt);
+      if (showCountryLabelsOnHover && !effectiveLensZone) {
         const hitId = getCountryIdAtPoint(
           externalPointer.clientX,
           externalPointer.clientY
@@ -227,14 +226,14 @@ export function WorldMapStage({
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showCountryLabelsOnHover, isDraggingFromCard, externalPointer]);
+  }, [showCountryLabelsOnHover, isDraggingFromCard, externalPointer, effectiveLensZone]);
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
     if (phase !== 'playing' || isDraggingFromCard) return;
     const pt = clientToSvg(e.clientX, e.clientY);
     setHoverPoint(pt);
-    updateAutoZoom(pt);
-    if (showCountryLabelsOnHover) {
+    checkHotspotTrigger(pt);
+    if (showCountryLabelsOnHover && !effectiveLensZone) {
       setHoveredCountryId(getCountryIdAtPoint(e.clientX, e.clientY));
     }
   };
@@ -250,21 +249,27 @@ export function WorldMapStage({
       x: (e.clientX / window.innerWidth) * 100,
       y: (e.clientY / window.innerHeight) * 100,
     };
-    setActiveZoomId(null);
-    setPinnedZoomId(null);
+    closeLens();
     onPlace(pt.x, pt.y, screenPercent, hitId);
   };
 
   const handlePointerLeave = () => {
     setHoverPoint(null);
     setHoveredCountryId(null);
-    setActiveZoomId(null);
   };
 
-  // Listen for drag-release dropped from CountryPromptCard
+  // Listen for drag-release dropped from CountryPromptCard (give MagnifierLens first chance!)
   useEffect(() => {
     const handler = (e: CustomEvent<{ clientX: number; clientY: number }>) => {
       if (phase !== 'playing') return;
+      if (effectiveLensZone) {
+        const lensEvent = new CustomEvent('atlas-lens-drop', {
+          detail: e.detail,
+          cancelable: true,
+        });
+        window.dispatchEvent(lensEvent);
+        return;
+      }
       const svg = svgRef.current;
       if (!svg) return;
       const rect = svg.getBoundingClientRect();
@@ -282,8 +287,7 @@ export function WorldMapStage({
         x: (clientX / window.innerWidth) * 100,
         y: (clientY / window.innerHeight) * 100,
       };
-      setActiveZoomId(null);
-      setPinnedZoomId(null);
+      closeLens();
       onPlace(pt.x, pt.y, screenPercent, hitId);
     };
     window.addEventListener('atlas-drop-release', handler as EventListener);
@@ -742,17 +746,41 @@ export function WorldMapStage({
             )}
           </div>
         )}
-      {/* Touch-friendly hotspot zoom pills (bottom-right, world view only) */}
+      {/* Circular Magnifying Glass Lens (super smooth, non-scaling borders & crisp constant-size pins!) */}
+      {effectiveLensZone && (
+        <MagnifierLens
+          center={lensCenter}
+          screenPos={lensScreenPos}
+          label={effectiveLensZone.label}
+          pinned={pinnedLensId !== null}
+          mode={mode}
+          difficulty={difficulty}
+          currentCountry={currentCountry}
+          currentSwatch={currentSwatch}
+          placedMap={placedMap}
+          activeReveal={activeReveal}
+          hoveredCountryId={hoveredCountryId}
+          isDraggingFromCard={isDraggingFromCard}
+          externalPointer={externalPointer}
+          onHoverCountry={setHoveredCountryId}
+          onPlace={(x, y, sp, hitId) => {
+            closeLens();
+            onPlace(x, y, sp, hitId);
+          }}
+          onPan={panLens}
+          onClose={closeLens}
+          onMouseLeaveLens={closeLens}
+        />
+      )}
+
+      {/* Touch-friendly hotspot quick-zoom pills (bottom-right, world view only) */}
       {phase === 'playing' && isWorldView && (
-        <div className="pointer-events-auto absolute right-3 bottom-4 z-10 hidden flex-wrap justify-end gap-1 sm:flex">
+        <div className="pointer-events-auto absolute right-3 bottom-4 z-10 flex flex-wrap justify-end gap-1">
           <button
             type="button"
-            onClick={() => {
-              setPinnedZoomId(null);
-              setActiveZoomId(null);
-            }}
+            onClick={closeLens}
             className={`cursor-pointer rounded-full border px-2.5 py-1 text-[10px] font-bold shadow-xs backdrop-blur-md transition ${
-              !effectiveZoomId
+              !effectiveLensId
                 ? 'border-[#B8CFEF] bg-[#EDF4FC]/95 text-[#2E5278]'
                 : 'border-[#DCE6F0] bg-white/85 text-[#5D7186] hover:bg-white'
             }`}
@@ -760,12 +788,14 @@ export function WorldMapStage({
             World
           </button>
           {AUTO_ZOOM_ZONES.map((z) => {
-            const active = effectiveZoomId === z.id;
+            const active = effectiveLensId === z.id;
             return (
               <button
                 key={z.id}
                 type="button"
-                onClick={() => setPinnedZoomId(active && pinnedZoomId === z.id ? null : z.id)}
+                onClick={() =>
+                  active && pinnedLensId === z.id ? closeLens() : openLens(z.id, true)
+                }
                 className={`cursor-pointer rounded-full border px-2.5 py-1 text-[10px] font-bold shadow-xs backdrop-blur-md transition ${
                   active
                     ? 'border-[#A6C9B6] bg-[#EDF7F1]/95 text-[#2F5E45]'
