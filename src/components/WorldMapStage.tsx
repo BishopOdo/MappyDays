@@ -395,14 +395,9 @@ export function WorldMapStage({
               );
             })}
 
-            {/* Clickable dot markers for tiny / microstate countries in the 197 pool (Flag & Capital modes) */}
+            {/* Clickable dot markers for small / microstate countries in the 197 pool (Flag & Capital modes) */}
             {showCountryLabelsOnHover &&
-              COUNTRIES.filter(
-                (c) =>
-                  isIn197Pool(c.name) &&
-                  c.bbox.width < 3.6 &&
-                  c.bbox.height < 3.6
-              ).map((country) => {
+              COUNTRIES.filter((c) => isIn197Pool(c.name) && c.area < 30).map((country) => {
                 const placed = placedMap.get(country.id);
                 const isActiveReveal = activeReveal?.countryId === country.id;
                 const isHovered = hoveredCountryId === country.id;
