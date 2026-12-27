@@ -47,33 +47,34 @@ function playTone(
 
 export function playPickupSound(muted: boolean) {
   if (muted) return;
-  playTone(392, 0.09, 0.045, 0, 'triangle');
+  playTone(392, 0.09, 0.04, 0, 'triangle');
 }
 
 export function playPlacementSound(muted: boolean, score: number) {
   if (muted) return;
-  if (score >= 930) {
-    // Sparkling major triad chime
-    playTone(523.25, 0.28, 0.075, 0);
-    playTone(659.25, 0.3, 0.07, 0.06);
-    playTone(783.99, 0.38, 0.075, 0.12);
-    playTone(1046.5, 0.45, 0.06, 0.19);
-  } else if (score >= 700) {
-    playTone(493.88, 0.26, 0.07, 0);
-    playTone(659.25, 0.34, 0.07, 0.08);
-  } else if (score >= 420) {
-    playTone(440, 0.24, 0.065, 0);
-    playTone(523.25, 0.26, 0.055, 0.09);
+  if (score === 1000) {
+    // Celebratory sparkling fanfare chord!
+    playTone(523.25, 0.28, 0.085, 0);
+    playTone(659.25, 0.3, 0.08, 0.055);
+    playTone(783.99, 0.36, 0.085, 0.11);
+    playTone(1046.5, 0.5, 0.08, 0.17);
+    playTone(1318.5, 0.55, 0.06, 0.23, 'triangle');
+  } else if (score >= 820) {
+    playTone(523.25, 0.26, 0.07, 0);
+    playTone(659.25, 0.3, 0.065, 0.065);
+    playTone(783.99, 0.35, 0.06, 0.13);
+  } else if (score >= 520) {
+    playTone(440, 0.22, 0.06, 0);
+    playTone(523.25, 0.24, 0.055, 0.08);
   } else {
-    playTone(293.66, 0.24, 0.065, 0, 'triangle');
-    playTone(246.94, 0.32, 0.05, 0.08, 'triangle');
+    playTone(293.66, 0.22, 0.06, 0, 'triangle');
+    playTone(246.94, 0.3, 0.045, 0.08, 'triangle');
   }
 }
 
-export function playSlideHomeSound(muted: boolean) {
+export function playTickSound(muted: boolean) {
   if (muted) return;
-  playTone(330, 0.22, 0.035, 0, 'sine');
-  playTone(440, 0.24, 0.03, 0.09, 'sine');
+  playTone(880, 0.04, 0.022, 0, 'sine');
 }
 
 export function playSummarySound(muted: boolean) {

@@ -17,45 +17,51 @@ export interface ScoreOutcome {
 export function evaluatePlacement(
   country: CountryDatum,
   guessX: number,
-  guessY: number
+  guessY: number,
+  exactCountryHit = false
 ): ScoreOutcome {
   const dx = guessX - country.anchor.x;
   const dy = guessY - country.anchor.y;
-  const svgDistance = Math.hypot(dx, dy);
+  const svgDistance = exactCountryHit ? 0 : Math.hypot(dx, dy);
   const kmDistance = Math.round(svgDistance * KM_PER_SVG_UNIT);
 
-  // Give larger countries a slightly wider forgiveness zone
-  const sizeRadius = Math.min(
-    36,
-    Math.max(8, Math.sqrt(country.bbox.width * country.bbox.height) * 0.28)
-  );
-  const effectiveDist = Math.max(0, svgDistance - sizeRadius * 0.55);
-
   let score = 0;
-  if (effectiveDist <= 4.5) {
+
+  if (exactCountryHit) {
     score = MAX_SCORE_PER_COUNTRY;
   } else {
-    score = Math.round(MAX_SCORE_PER_COUNTRY * Math.exp(-effectiveDist / 96));
-    score = Math.max(0, Math.min(MAX_SCORE_PER_COUNTRY, score));
+    // Stricter forgiveness radius: half of the original distance so 1000 pts truly feels earned!
+    const sizeRadius = Math.min(
+      18,
+      Math.max(4, Math.sqrt(country.bbox.width * country.bbox.height) * 0.14)
+    );
+    const effectiveDist = Math.max(0, svgDistance - sizeRadius * 0.55);
+
+    if (effectiveDist <= 2.2) {
+      score = MAX_SCORE_PER_COUNTRY;
+    } else {
+      score = Math.round(MAX_SCORE_PER_COUNTRY * Math.exp(-effectiveDist / 72));
+      score = Math.max(0, Math.min(MAX_SCORE_PER_COUNTRY - 1, score));
+    }
   }
 
   let tier: ScoreTier;
   let label: string;
   let color: string;
 
-  if (score >= 930) {
+  if (score === MAX_SCORE_PER_COUNTRY) {
     tier = 'bullseye';
-    label = 'Spot on!';
+    label = 'Perfect!';
     color = '#4C8A6A';
-  } else if (score >= 760) {
+  } else if (score >= 820) {
     tier = 'close';
     label = 'So close!';
     color = '#428781';
-  } else if (score >= 520) {
+  } else if (score >= 560) {
     tier = 'good';
     label = 'Pretty good';
     color = '#AE862B';
-  } else if (score >= 280) {
+  } else if (score >= 300) {
     tier = 'okay';
     label = 'Getting warmer';
     color = '#AE6D38';
@@ -76,7 +82,7 @@ export function evaluatePlacement(
 }
 
 export function formatDistance(km: number): string {
-  if (km < 40) return 'Right there!';
+  if (km < 30) return 'Spot on!';
   if (km >= 1000) {
     return `${(km / 1000).toFixed(1)}k km away`;
   }

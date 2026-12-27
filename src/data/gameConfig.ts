@@ -1,5 +1,5 @@
 import { MAP_VIEWBOX, type CountryDatum } from './countries.generated';
-import type { PastelSwatch, RegionFilter } from '../types/game';
+import type { GameMode, PastelSwatch, RegionFilter, RoundLengthOption } from '../types/game';
 
 export const PASTEL_PALETTE: PastelSwatch[] = [
   { fill: '#BFE4CF', stroke: '#73AC8E', accent: '#4C8A6A' }, // Sage Mint
@@ -25,8 +25,18 @@ export const REGION_OPTIONS: {
   { id: 'world', label: 'All 197', subtitle: 'UN + observers + XK/TW' },
 ];
 
-export const ROUND_LENGTH_OPTIONS: (10 | 20 | 50 | 100 | 197)[] = [
-  10, 20, 50, 100, 197,
+export const GAME_MODE_OPTIONS: {
+  id: GameMode;
+  label: string;
+  subtitle: string;
+}[] = [
+  { id: 'outline', label: 'Outline', subtitle: 'Shape + name' },
+  { id: 'flag', label: 'Flag Drop', subtitle: 'Match the flag' },
+  { id: 'capital', label: 'Capital Drop', subtitle: 'Find the capital' },
+];
+
+export const ROUND_LENGTH_OPTIONS: RoundLengthOption[] = [
+  10, 20, 50, 100, 197, 'timed',
 ];
 
 /**

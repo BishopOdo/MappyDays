@@ -4,28 +4,31 @@ import {
   Globe2,
   Home,
   RotateCcw,
+  Timer,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { COUNTRIES, type CountryDatum } from './data/countries.generated';
 import { filterCountries, pickSwatch, shuffle } from './data/gameConfig';
-import { evaluatePlacement } from './utils/scoring';
+import { evaluatePlacement, MAX_SCORE_PER_COUNTRY } from './utils/scoring';
 import {
   playPickupSound,
   playPlacementSound,
-  playSlideHomeSound,
   playSummarySound,
+  playTickSound,
 } from './utils/sound';
 import { CountryPromptCard, WorldMapStage } from './components/WorldMapStage';
 import { StartOverlay } from './components/StartOverlay';
 import { SummaryOverlay } from './components/SummaryOverlay';
+import { CelebrationBurst } from './components/CelebrationBurst';
 import type { GamePhase, GameSettings, PlacementResult } from './types/game';
 
-const STORAGE_BEST_PREFIX = 'where-does-it-go:best:v2:';
-const STORAGE_MUTED_KEY = 'where-does-it-go:muted';
+const STORAGE_BEST_PREFIX = 'mappydays:best:v3:';
+const STORAGE_MUTED_KEY = 'mappydays:muted';
+const TIMED_START_SECONDS = 60;
 
 function bestKey(settings: GameSettings): string {
-  return `${STORAGE_BEST_PREFIX}${settings.difficulty}:${settings.region}:${settings.roundLength}`;
+  return `${STORAGE_BEST_PREFIX}${settings.mode}:${settings.difficulty}:${settings.region}:${settings.roundLength}`;
 }
 
 function readBestScore(settings: GameSettings): number | null {
@@ -50,6 +53,7 @@ function saveBestScore(settings: GameSettings, score: number) {
 export default function App() {
   const [phase, setPhase] = useState<GamePhase>('menu');
   const [settings, setSettings] = useState<GameSettings>({
+    mode: 'outline',
     difficulty: 'normal',
     region: 'classic',
     roundLength: 10,
@@ -70,6 +74,12 @@ export default function App() {
   const [showHint, setShowHint] = useState(false);
   const [streak, setStreak] = useState(0);
   const [isNewBest, setIsNewBest] = useState(false);
+  const [timeLeft, setTimeLeft] = useState(TIMED_START_SECONDS);
+  const [celebration, setCelebration] = useState<{
+    id: number;
+    x: number;
+    y: number;
+  } | null>(null);
 
   // Drag-from-card state
   const [isDraggingFromCard, setIsDraggingFromCard] = useState(false);
@@ -78,18 +88,28 @@ export default function App() {
     clientY: number;
   } | null>(null);
 
-  const slideTimerRef = useRef<number | null>(null);
-  const slideSoundTimerRef = useRef<number | null>(null);
-  const advancingRef = useRef(false);
+  const slideStartTimerRef = useRef<number | null>(null);
+  const slideClearTimerRef = useRef<number | null>(null);
+  const celebrationTimerRef = useRef<number | null>(null);
+  const finishTimerRef = useRef<number | null>(null);
+  const totalScoreRef = useRef(0);
 
   const clearTimers = () => {
-    if (slideTimerRef.current !== null) {
-      window.clearTimeout(slideTimerRef.current);
-      slideTimerRef.current = null;
+    if (slideStartTimerRef.current !== null) {
+      window.clearTimeout(slideStartTimerRef.current);
+      slideStartTimerRef.current = null;
     }
-    if (slideSoundTimerRef.current !== null) {
-      window.clearTimeout(slideSoundTimerRef.current);
-      slideSoundTimerRef.current = null;
+    if (slideClearTimerRef.current !== null) {
+      window.clearTimeout(slideClearTimerRef.current);
+      slideClearTimerRef.current = null;
+    }
+    if (celebrationTimerRef.current !== null) {
+      window.clearTimeout(celebrationTimerRef.current);
+      celebrationTimerRef.current = null;
+    }
+    if (finishTimerRef.current !== null) {
+      window.clearTimeout(finishTimerRef.current);
+      finishTimerRef.current = null;
     }
   };
 
@@ -100,6 +120,7 @@ export default function App() {
     [settings.region]
   );
 
+  const isTimed = settings.roundLength === 'timed';
   const bestScore = useMemo(
     () => readBestScore(settings),
     [settings, isNewBest, phase]
@@ -107,9 +128,7 @@ export default function App() {
 
   const currentCountry = deck[currentIndex] ?? null;
   const currentSwatch = useMemo(() => {
-    if (!currentCountry) {
-      return pickSwatch(0, 'default');
-    }
+    if (!currentCountry) return pickSwatch(0, 'default');
     return pickSwatch(currentIndex, currentCountry.id);
   }, [currentCountry, currentIndex]);
 
@@ -125,6 +144,49 @@ export default function App() {
     () => results.reduce((sum, r) => sum + r.score, 0),
     [results]
   );
+  totalScoreRef.current = totalScore;
+
+  const lastResult = results.length > 0 ? results[results.length - 1] : null;
+
+  const finishRound = useCallback(
+    (finalScore: number) => {
+      clearTimers();
+      const prevBest = readBestScore(settings);
+      if (prevBest === null || finalScore > prevBest) {
+        saveBestScore(settings, finalScore);
+        setIsNewBest(true);
+      } else {
+        setIsNewBest(false);
+      }
+      setActiveReveal(null);
+      setIsSlidingHome(false);
+      setIsDraggingFromCard(false);
+      setExternalPointer(null);
+      setPhase('summary');
+      playSummarySound(muted);
+    },
+    [muted, settings]
+  );
+
+  // Countdown timer for 60s Blitz mode
+  useEffect(() => {
+    if (phase !== 'playing' || !isTimed) return;
+    const interval = window.setInterval(() => {
+      setTimeLeft((prev) => {
+        const next = prev - 1;
+        if (next <= 5 && next > 0) {
+          playTickSound(muted);
+        }
+        if (next <= 0) {
+          window.clearInterval(interval);
+          window.setTimeout(() => finishRound(totalScoreRef.current), 0);
+          return 0;
+        }
+        return next;
+      });
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [finishRound, isTimed, muted, phase]);
 
   const toggleMuted = () => {
     setMuted((prev) => {
@@ -141,9 +203,11 @@ export default function App() {
   const startRound = useCallback(
     (nextSettings: GameSettings = settings) => {
       clearTimers();
-      advancingRef.current = false;
       const filtered = filterCountries(COUNTRIES, nextSettings.region);
-      const count = Math.min(nextSettings.roundLength, filtered.length);
+      const count =
+        nextSettings.roundLength === 'timed'
+          ? filtered.length
+          : Math.min(nextSettings.roundLength, filtered.length);
       const picked = shuffle(filtered).slice(0, count);
 
       setSettings(nextSettings);
@@ -155,6 +219,8 @@ export default function App() {
       setShowHint(false);
       setStreak(0);
       setIsNewBest(false);
+      setTimeLeft(TIMED_START_SECONDS);
+      setCelebration(null);
       setIsDraggingFromCard(false);
       setExternalPointer(null);
       setPhase('playing');
@@ -164,10 +230,36 @@ export default function App() {
   );
 
   const handlePlace = useCallback(
-    (x: number, y: number) => {
+    (
+      x: number,
+      y: number,
+      screenPercent: { x: number; y: number },
+      hitCountryId: string | null
+    ) => {
       if (phase !== 'playing' || !currentCountry) return;
 
-      const outcome = evaluatePlacement(currentCountry, x, y);
+      const isBorderMode = settings.mode === 'flag' || settings.mode === 'capital';
+      const exactCountryHit = isBorderMode && hitCountryId === currentCountry.id;
+
+      const outcome = evaluatePlacement(
+        currentCountry,
+        x,
+        y,
+        exactCountryHit
+      );
+
+      let timeDelta: number | undefined;
+      if (isTimed) {
+        if (outcome.score === MAX_SCORE_PER_COUNTRY) {
+          timeDelta = 5;
+          setTimeLeft((t) => t + 5);
+        } else if (outcome.score < 350) {
+          timeDelta = -5;
+          setTimeLeft((t) => Math.max(0, t - 5));
+        }
+      }
+
+      const now = Date.now();
       const placement: PlacementResult = {
         countryId: currentCountry.id,
         countryName: currentCountry.name,
@@ -179,75 +271,88 @@ export default function App() {
         score: outcome.score,
         tier: outcome.tier,
         swatch: currentSwatch,
+        timeDelta,
+        placedAt: now,
       };
 
-      advancingRef.current = false;
-      setActiveReveal(placement);
+      const updatedTotal = totalScoreRef.current + outcome.score;
       setResults((prev) => [...prev, placement]);
+      setActiveReveal(placement);
       setIsSlidingHome(false);
-      setPhase('revealing');
       setIsDraggingFromCard(false);
       setExternalPointer(null);
-
-      setStreak((prev) => (outcome.score >= 760 ? prev + 1 : 0));
+      setShowHint(false);
+      setStreak((prev) => (outcome.score >= 820 ? prev + 1 : 0));
       playPlacementSound(muted, outcome.score);
 
-      // Pause briefly so the player sees where they dropped it, then glide home!
-      clearTimers();
-      slideTimerRef.current = window.setTimeout(() => {
+      // Confetti & star burst fanfare for a PERFECT 1000-pt drop!
+      if (outcome.score === MAX_SCORE_PER_COUNTRY) {
+        setCelebration({ id: now, x: screenPercent.x, y: screenPercent.y });
+        if (celebrationTimerRef.current !== null) {
+          window.clearTimeout(celebrationTimerRef.current);
+        }
+        celebrationTimerRef.current = window.setTimeout(() => {
+          setCelebration(null);
+        }, 1400);
+      }
+
+      // Slide the placed country smoothly home in the background
+      if (slideStartTimerRef.current !== null) {
+        window.clearTimeout(slideStartTimerRef.current);
+      }
+      if (slideClearTimerRef.current !== null) {
+        window.clearTimeout(slideClearTimerRef.current);
+      }
+      slideStartTimerRef.current = window.setTimeout(() => {
         setIsSlidingHome(true);
-      }, 360);
-      slideSoundTimerRef.current = window.setTimeout(() => {
-        playSlideHomeSound(muted);
-      }, 420);
+      }, 60);
+      slideClearTimerRef.current = window.setTimeout(() => {
+        setActiveReveal((curr) => (curr?.placedAt === now ? null : curr));
+        setIsSlidingHome(false);
+      }, 1050);
+
+      // Auto-advance immediately to the next country (or end round after a brief beat to watch the last slide!)
+      const nextIndex = currentIndex + 1;
+      if (nextIndex >= deck.length) {
+        if (isTimed) {
+          // Reshuffle for endless timed blitz if the player finishes the whole pool!
+          setDeck(shuffle(filterCountries(COUNTRIES, settings.region)));
+          setCurrentIndex(0);
+        } else {
+          finishTimerRef.current = window.setTimeout(() => {
+            finishRound(updatedTotal);
+          }, 950);
+        }
+      } else {
+        setCurrentIndex(nextIndex);
+      }
     },
-    [currentCountry, currentSwatch, muted, phase]
+    [
+      currentCountry,
+      currentIndex,
+      currentSwatch,
+      deck.length,
+      finishRound,
+      isTimed,
+      muted,
+      phase,
+      settings.mode,
+      settings.region,
+    ]
   );
 
-  const handleNext = useCallback(() => {
-    if (advancingRef.current || phase !== 'revealing') return;
-    advancingRef.current = true;
-    clearTimers();
-
-    if (currentIndex + 1 >= deck.length) {
-      const prevBest = readBestScore(settings);
-      const finalScore = results.reduce((sum, r) => sum + r.score, 0);
-      if (prevBest === null || finalScore > prevBest) {
-        saveBestScore(settings, finalScore);
-        setIsNewBest(true);
-      } else {
-        setIsNewBest(false);
-      }
-      setActiveReveal(null);
-      setIsSlidingHome(false);
-      setPhase('summary');
-      playSummarySound(muted);
-      return;
-    }
-
-    setCurrentIndex((i) => i + 1);
-    setActiveReveal(null);
-    setIsSlidingHome(false);
-    setShowHint(false);
-    setPhase('playing');
-    playPickupSound(muted);
-  }, [currentIndex, deck.length, muted, phase, results, settings]);
-
-  // Keyboard shortcuts: Enter/Space advances to the next country during reveal, H toggles hint
+  // Keyboard shortcut: H toggles continent hint
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (phase === 'revealing' && (e.key === 'Enter' || e.key === ' ')) {
-        e.preventDefault();
-        handleNext();
-      } else if (phase === 'playing' && e.key.toLowerCase() === 'h') {
+      if (phase === 'playing' && e.key.toLowerCase() === 'h') {
         setShowHint((prev) => !prev);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleNext, phase]);
+  }, [phase]);
 
-  // Global pointer tracking when dragging the country shape from the prompt card
+  // Global pointer tracking when dragging from the prompt card
   useEffect(() => {
     if (!isDraggingFromCard) return;
 
@@ -285,9 +390,10 @@ export default function App() {
 
   return (
     <div className="ocean-canvas relative h-screen w-screen overflow-hidden">
-      {/* Full-bleed interactive map (auto-framed per region, no manual zoom/scroll) */}
+      {/* Full-bleed interactive map */}
       <WorldMapStage
         phase={phase}
+        mode={settings.mode}
         difficulty={settings.difficulty}
         region={settings.region}
         currentCountry={currentCountry}
@@ -300,10 +406,19 @@ export default function App() {
         onPlace={handlePlace}
       />
 
-      {/* Top floating HUD (shown during play/reveal/summary) */}
+      {/* Confetti & star burst on PERFECT 1000-pt drop */}
+      {celebration && (
+        <CelebrationBurst
+          id={celebration.id}
+          xPercent={celebration.x}
+          yPercent={celebration.y}
+        />
+      )}
+
+      {/* Top floating HUD */}
       {phase !== 'menu' && (
         <header className="pointer-events-none absolute top-0 right-0 left-0 z-10 flex items-center justify-between gap-3 p-3 sm:p-4">
-          {/* Left: title / home button */}
+          {/* Left: MappyDays brand / home */}
           <button
             type="button"
             onClick={() => {
@@ -317,46 +432,67 @@ export default function App() {
               <Globe2 className="h-4 w-4" />
             </div>
             <span className="font-display hidden text-sm font-semibold sm:inline">
-              Where Does It Go?
+              MappyDays
             </span>
           </button>
 
-          {/* Center: progress dots & mode pill */}
-          <div className="pointer-events-auto flex items-center gap-2.5 rounded-2xl border border-[#DCE6F0] bg-white/85 px-3.5 py-2 shadow-sm backdrop-blur-md">
+          {/* Center: progress OR countdown timer */}
+          <div className="pointer-events-auto flex items-center gap-2.5 rounded-2xl border border-[#DCE6F0] bg-white/88 px-3.5 py-2 shadow-sm backdrop-blur-md">
             <span
               className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
-                settings.difficulty === 'normal'
-                  ? 'bg-[#FDF1EF] text-[#8E4B45]'
-                  : 'bg-[#EDF7F1] text-[#3F7659]'
+                settings.mode === 'flag'
+                  ? 'bg-[#EDF4FC] text-[#355A82]'
+                  : settings.mode === 'capital'
+                    ? 'bg-[#F4EEFB] text-[#6A57A3]'
+                    : settings.difficulty === 'normal'
+                      ? 'bg-[#FDF1EF] text-[#8E4B45]'
+                      : 'bg-[#EDF7F1] text-[#3F7659]'
               }`}
             >
-              {settings.difficulty}
+              {settings.mode === 'outline' ? settings.difficulty : settings.mode}
             </span>
-            <span className="text-xs font-bold text-[#44566B]">
-              {Math.min(currentIndex + 1, deck.length)} / {deck.length}
-            </span>
-            {deck.length <= 20 && (
-              <div className="hidden items-center gap-1 sm:flex">
-                {deck.map((c, idx) => {
-                  const res = placedMap.get(c.id);
-                  const isCurrent = idx === currentIndex && phase !== 'summary';
-                  return (
-                    <span
-                      key={c.id}
-                      className={`h-2 rounded-full transition-all duration-300 ${
-                        isCurrent ? 'w-4' : 'w-2'
-                      }`}
-                      style={{
-                        backgroundColor: res
-                          ? res.swatch.stroke
-                          : isCurrent
-                            ? currentSwatch.accent
-                            : '#DCE5EE',
-                      }}
-                    />
-                  );
-                })}
+
+            {isTimed ? (
+              <div
+                className={`flex items-center gap-1 text-sm font-extrabold tabular-nums ${
+                  timeLeft <= 10
+                    ? 'animate-pulse text-[#C14B42]'
+                    : 'text-[#2B3544]'
+                }`}
+              >
+                <Timer className="h-4 w-4" />
+                {timeLeft}s
               </div>
+            ) : (
+              <>
+                <span className="text-xs font-bold text-[#44566B]">
+                  {Math.min(results.length + 1, deck.length)} / {deck.length}
+                </span>
+                {deck.length <= 20 && (
+                  <div className="hidden items-center gap-1 sm:flex">
+                    {deck.map((c, idx) => {
+                      const res = placedMap.get(c.id);
+                      const isCurrent =
+                        idx === currentIndex && phase !== 'summary';
+                      return (
+                        <span
+                          key={c.id}
+                          className={`h-2 rounded-full transition-all duration-300 ${
+                            isCurrent ? 'w-4' : 'w-2'
+                          }`}
+                          style={{
+                            backgroundColor: res
+                              ? res.swatch.stroke
+                              : isCurrent
+                                ? currentSwatch.accent
+                                : '#DCE5EE',
+                          }}
+                        />
+                      );
+                    })}
+                  </div>
+                )}
+              </>
             )}
           </div>
 
@@ -384,7 +520,11 @@ export default function App() {
               aria-label={muted ? 'Unmute sounds' : 'Mute sounds'}
               className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-2xl border border-[#DCE6F0] bg-white/85 text-[#53667A] shadow-sm backdrop-blur-md transition hover:bg-white hover:text-[#2B3544]"
             >
-              {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+              {muted ? (
+                <VolumeX className="h-4 w-4" />
+              ) : (
+                <Volume2 className="h-4 w-4" />
+              )}
             </button>
 
             <button
@@ -414,17 +554,15 @@ export default function App() {
       )}
 
       {/* Floating Country Prompt Card */}
-      {(phase === 'playing' || phase === 'revealing') && currentCountry && (
+      {phase === 'playing' && currentCountry && (
         <div className="pointer-events-none absolute right-0 bottom-4 left-0 z-10 flex justify-center px-3 sm:right-auto sm:bottom-5 sm:left-5 sm:justify-start sm:px-0">
           <CountryPromptCard
+            mode={settings.mode}
             country={currentCountry}
             swatch={currentSwatch}
-            phase={phase}
             showHint={showHint}
             onToggleHint={() => setShowHint((h) => !h)}
-            activeReveal={activeReveal}
-            isLastCountry={currentIndex + 1 >= deck.length}
-            onNext={handleNext}
+            lastResult={lastResult}
             onDragStart={handleCardDragStart}
             isDragging={isDraggingFromCard}
           />
@@ -449,6 +587,7 @@ export default function App() {
           totalScore={totalScore}
           bestScore={bestScore}
           isNewBest={isNewBest}
+          isTimed={isTimed}
           onPlayAgain={() => startRound(settings)}
           onChangeMode={() => setPhase('menu')}
         />

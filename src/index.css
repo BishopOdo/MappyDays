@@ -79,3 +79,62 @@
 .animate-settle-pulse {
   animation: settle-pulse 0.75s ease-out;
 }
+
+@keyframes confetti-fly {
+  0% {
+    opacity: 1;
+    transform: translate(-50%, -50%) translate(0, 0) scale(0.4) rotate(0deg);
+  }
+  25% {
+    opacity: 1;
+    transform: translate(-50%, -50%) translate(calc(var(--dx) * 0.55), calc(var(--dy) * 0.55)) scale(1.1) rotate(calc(var(--rot) * 0.4));
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%) translate(var(--dx), calc(var(--dy) + 42px)) scale(0.7) rotate(var(--rot));
+  }
+}
+
+@keyframes burst-ring {
+  0% {
+    width: 14px;
+    height: 14px;
+    opacity: 0.9;
+  }
+  100% {
+    width: 130px;
+    height: 130px;
+    opacity: 0;
+  }
+}
+
+@keyframes perfect-pop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 10px) scale(0.75);
+  }
+  22% {
+    opacity: 1;
+    transform: translate(-50%, -6px) scale(1.08);
+  }
+  70% {
+    opacity: 1;
+    transform: translate(-50%, -14px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -32px) scale(0.92);
+  }
+}
+
+.animate-confetti {
+  animation: confetti-fly 0.95s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-burst-ring {
+  animation: burst-ring 0.65s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-perfect-pop {
+  animation: perfect-pop 1.25s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}

@@ -1,6 +1,10 @@
-export type GamePhase = 'menu' | 'playing' | 'revealing' | 'summary';
+export type GamePhase = 'menu' | 'playing' | 'summary';
+
+export type GameMode = 'outline' | 'flag' | 'capital';
 
 export type DifficultyMode = 'normal' | 'easy';
+
+export type RoundLengthOption = 10 | 20 | 50 | 100 | 197 | 'timed';
 
 export type RegionFilter =
   | 'classic'
@@ -11,9 +15,10 @@ export type RegionFilter =
   | 'Asia & Oceania';
 
 export interface GameSettings {
+  mode: GameMode;
   difficulty: DifficultyMode;
   region: RegionFilter;
-  roundLength: 10 | 20 | 50 | 100 | 197;
+  roundLength: RoundLengthOption;
 }
 
 export interface PastelSwatch {
@@ -33,6 +38,8 @@ export interface PlacementResult {
   score: number;
   tier: ScoreTier;
   swatch: PastelSwatch;
+  timeDelta?: number; // +5 / -5 in timed mode
+  placedAt: number; // timestamp for confetti / animation keys
 }
 
 export type ScoreTier = 'bullseye' | 'close' | 'good' | 'okay' | 'far';
