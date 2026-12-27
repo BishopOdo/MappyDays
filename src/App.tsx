@@ -306,10 +306,13 @@ export default function App() {
       slideStartTimerRef.current = window.setTimeout(() => {
         setIsSlidingHome(true);
       }, 60);
+      // Keep the reveal & correct-country label visible longer on misses in Flag/Capital modes
+      const revealDurationMs =
+        isBorderMode && outcome.score < MAX_SCORE_PER_COUNTRY ? 2600 : 1250;
       slideClearTimerRef.current = window.setTimeout(() => {
         setActiveReveal((curr) => (curr?.placedAt === now ? null : curr));
         setIsSlidingHome(false);
-      }, 1050);
+      }, revealDurationMs);
 
       // Auto-advance immediately to the next country (or end round after a brief beat to watch the last slide!)
       const nextIndex = currentIndex + 1;

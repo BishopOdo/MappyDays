@@ -442,6 +442,49 @@ export function WorldMapStage({
           </g>
         )}
 
+        {/* Prominent country name callout on misses in Flag / Capital modes */}
+        {activeReveal &&
+          (mode === 'flag' || mode === 'capital') &&
+          activeReveal.score < 1000 && (
+            <g pointerEvents="none">
+              <circle
+                cx={activeReveal.actual.x}
+                cy={activeReveal.actual.y}
+                r={Math.max(3.5, 8 * strokeScale)}
+                fill="none"
+                stroke={activeReveal.swatch.accent}
+                strokeWidth={Math.max(0.9, 2 * strokeScale)}
+                opacity={0.95}
+              />
+              <text
+                x={Math.min(
+                  vb.x + vb.width - 10 * strokeScale,
+                  Math.max(vb.x + 10 * strokeScale, activeReveal.actual.x)
+                )}
+                y={Math.max(
+                  vb.y + 18 * strokeScale,
+                  activeReveal.actual.y - 12 * strokeScale
+                )}
+                textAnchor={
+                  activeReveal.actual.x > vb.x + vb.width - 90 * strokeScale
+                    ? 'end'
+                    : activeReveal.actual.x < vb.x + 90 * strokeScale
+                      ? 'start'
+                      : 'middle'
+                }
+                fontSize={Math.max(5.5, 14 * strokeScale)}
+                fontWeight={800}
+                fill="#2B3544"
+                stroke="#FFFFFF"
+                strokeWidth={Math.max(1.8, 4.2 * strokeScale)}
+                strokeLinejoin="round"
+                style={{ paintOrder: 'stroke fill' }}
+              >
+                {activeReveal.countryName}
+              </text>
+            </g>
+          )}
+
         {/* Interactive ghost country outline (Outline mode only) */}
         {phase === 'playing' && mode === 'outline' && currentCountry && activeGhostTranslate && (
           <g
@@ -561,9 +604,14 @@ export function CountryPromptCard({
             />
             <div className="min-w-0">
               <p className="truncate text-xs font-bold text-[#2B3544]">
-                {lastResult.countryName}
+                {lastResult.score < 1000 && (mode === 'flag' || mode === 'capital')
+                  ? `It was ${lastResult.countryName}`
+                  : lastResult.countryName}
               </p>
-              <p className="text-[10px] font-medium text-[#72859A]">
+              <p className="truncate text-[10px] font-medium text-[#72859A]">
+                {getCapitalsLabel(lastResult.countryId)
+                  ? `${getCapitalsLabel(lastResult.countryId)} · `
+                  : ''}
                 {formatKm(lastResult.kmDistance)}
               </p>
             </div>
