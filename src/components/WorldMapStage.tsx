@@ -212,7 +212,12 @@ export function WorldMapStage({
 
   const strokeScale = vb.width / MAP_VIEWBOX.width;
   const coastStrokeWidth = Math.max(0.32, 0.72 * strokeScale);
-  const borderStrokeWidth = Math.max(0.24, 0.52 * strokeScale);
+  const borderStrokeWidth =
+    mode === 'flag' || mode === 'capital'
+      ? Math.max(0.38, 0.8 * strokeScale)
+      : Math.max(0.24, 0.52 * strokeScale);
+  const borderStrokeColor =
+    mode === 'flag' || mode === 'capital' ? '#8CA4BA' : '#C8D6E3';
 
   const activeGhostPoint = isDraggingFromCard ? dragSvgPoint : hoverPoint;
   const activeGhostTranslate =
@@ -341,7 +346,7 @@ export function WorldMapStage({
                 menuIdx !== undefined ? PASTEL_PALETTE[menuIdx] : null;
 
               let fill = '#F7F4EE';
-              let stroke = '#C8D6E3';
+              let stroke = borderStrokeColor;
               let sw = borderStrokeWidth;
 
               if (menuSwatch) {
