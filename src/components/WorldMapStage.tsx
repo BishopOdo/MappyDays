@@ -77,6 +77,7 @@ export function WorldMapStage({
 }: WorldMapStageProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [hoverPoint, setHoverPoint] = useState<{ x: number; y: number } | null>(null);
+  const [hoverClient, setHoverClient] = useState<{ clientX: number; clientY: number } | null>(null);
   const [hoveredCountryId, setHoveredCountryId] = useState<string | null>(null);
   const [activeLensId, setActiveLensId] = useState<string | null>(null);
   const [pinnedLensId, setPinnedLensId] = useState<string | null>(null);
@@ -111,6 +112,7 @@ export function WorldMapStage({
   useEffect(() => {
     if (phase !== 'playing') {
       setHoverPoint(null);
+      setHoverClient(null);
       setHoveredCountryId(null);
       setActiveLensId(null);
       setPinnedLensId(null);
@@ -232,6 +234,7 @@ export function WorldMapStage({
     if (phase !== 'playing' || isDraggingFromCard) return;
     const pt = clientToSvg(e.clientX, e.clientY);
     setHoverPoint(pt);
+    setHoverClient({ clientX: e.clientX, clientY: e.clientY });
     checkHotspotTrigger(pt);
     if (showCountryLabelsOnHover && !effectiveLensZone) {
       setHoveredCountryId(getCountryIdAtPoint(e.clientX, e.clientY));
@@ -255,6 +258,7 @@ export function WorldMapStage({
 
   const handlePointerLeave = () => {
     setHoverPoint(null);
+    setHoverClient(null);
     setHoveredCountryId(null);
   };
 
@@ -344,7 +348,14 @@ export function WorldMapStage({
     currentCountry && mode === 'flag' ? getFlagUrl(currentCountry.id) : null;
 
   return (
-    <div className="relative h-full w-full select-none overflow-hidden">
+    <div
+      className="relative h-full w-full select-none overflow-hidden"
+      onPointerMove={(e) => {
+        if (phase === 'playing' && !isDraggingFromCard && mode !== 'outline') {
+          setHoverClient({ clientX: e.clientX, clientY: e.clientY });
+        }
+      }}
+    >
       <svg
         ref={svgRef}
         viewBox={`${vb.x} ${vb.y} ${vb.width} ${vb.height}`}
@@ -723,27 +734,26 @@ export function WorldMapStage({
         </div>
       )}
 
-      {/* Floating dragged flag / capital badge following pointer in Flag/Capital modes */}
+      {/* Floating flag / capital badge automatically attached to cursor (hover OR drag!) */}
       {phase === 'playing' &&
-        isDraggingFromCard &&
-        externalPointer &&
         currentCountry &&
-        mode !== 'outline' && (
+        mode !== 'outline' &&
+        (externalPointer ?? hoverClient) && (
           <div
-            className="pointer-events-none fixed z-30 -translate-x-1/2 -translate-y-[115%]"
+            className="pointer-events-none fixed z-30 -translate-x-1/2 -translate-y-[135%]"
             style={{
-              left: externalPointer.clientX,
-              top: externalPointer.clientY,
+              left: (externalPointer ?? hoverClient)!.clientX,
+              top: (externalPointer ?? hoverClient)!.clientY,
             }}
           >
             {mode === 'flag' && flagUrl ? (
               <img
                 src={flagUrl}
-                alt="Dragged flag"
-                className="h-10 w-16 rounded-lg border-2 border-white object-cover shadow-lg"
+                alt="Flag cursor"
+                className="h-9 w-14 rounded-lg border-2 border-white object-cover opacity-92 shadow-lg"
               />
             ) : (
-              <div className="flex items-center gap-1.5 rounded-full border border-[#DCE6F0] bg-white/95 px-3 py-1.5 text-xs font-bold text-[#2B3544] shadow-lg">
+              <div className="flex items-center gap-1.5 rounded-full border border-[#DCE6F0] bg-white/94 px-3 py-1.5 text-xs font-bold whitespace-nowrap text-[#2B3544] opacity-95 shadow-lg">
                 <Landmark className="h-3.5 w-3.5 text-[#689EC4]" />
                 {getCapitalsLabel(currentCountry.id) || 'Capital'}
               </div>
