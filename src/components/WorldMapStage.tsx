@@ -498,48 +498,106 @@ export function WorldMapStage({
           </g>
         )}
 
-        {/* Prominent country name callout on misses in Flag / Capital modes */}
+        {/* Prominent country name callout (+ flag or capital) on misses in Flag / Capital modes */}
         {activeReveal &&
           (mode === 'flag' || mode === 'capital') &&
-          activeReveal.score < 1000 && (
-            <g pointerEvents="none">
-              <circle
-                cx={activeReveal.actual.x}
-                cy={activeReveal.actual.y}
-                r={Math.max(3.5, 8 * strokeScale)}
-                fill="none"
-                stroke={activeReveal.swatch.accent}
-                strokeWidth={Math.max(0.9, 2 * strokeScale)}
-                opacity={0.95}
-              />
-              <text
-                x={Math.min(
-                  vb.x + vb.width - 10 * strokeScale,
-                  Math.max(vb.x + 10 * strokeScale, activeReveal.actual.x)
+          activeReveal.score < 1000 && (() => {
+            const clampedX = Math.min(
+              vb.x + vb.width - 14 * strokeScale,
+              Math.max(vb.x + 14 * strokeScale, activeReveal.actual.x)
+            );
+            const anchor =
+              activeReveal.actual.x > vb.x + vb.width - 90 * strokeScale
+                ? 'end'
+                : activeReveal.actual.x < vb.x + 90 * strokeScale
+                  ? 'start'
+                  : 'middle';
+            const labelY = Math.max(
+              vb.y + 18 * strokeScale,
+              activeReveal.actual.y - 12 * strokeScale
+            );
+            const revealFlagUrl =
+              mode === 'flag' ? getFlagUrl(activeReveal.countryId) : null;
+            const revealCapital =
+              mode === 'capital' ? getCapitalsLabel(activeReveal.countryId) : '';
+            const flagW = 24 * strokeScale;
+            const flagH = 16 * strokeScale;
+            const flagX =
+              anchor === 'end'
+                ? clampedX - flagW
+                : anchor === 'start'
+                  ? clampedX
+                  : clampedX - flagW / 2;
+            const flagY = labelY + 5 * strokeScale;
+
+            return (
+              <g pointerEvents="none">
+                <circle
+                  cx={activeReveal.actual.x}
+                  cy={activeReveal.actual.y}
+                  r={Math.max(3.5, 8 * strokeScale)}
+                  fill="none"
+                  stroke={activeReveal.swatch.accent}
+                  strokeWidth={Math.max(0.9, 2 * strokeScale)}
+                  opacity={0.95}
+                />
+                <text
+                  x={clampedX}
+                  y={labelY}
+                  textAnchor={anchor}
+                  fontSize={Math.max(5.5, 14 * strokeScale)}
+                  fontWeight={800}
+                  fill="#2B3544"
+                  stroke="#FFFFFF"
+                  strokeWidth={Math.max(1.8, 4.2 * strokeScale)}
+                  strokeLinejoin="round"
+                  style={{ paintOrder: 'stroke fill' }}
+                >
+                  {activeReveal.countryName}
+                </text>
+
+                {mode === 'flag' && revealFlagUrl && (
+                  <g>
+                    <rect
+                      x={flagX - 1.2 * strokeScale}
+                      y={flagY - 1.2 * strokeScale}
+                      width={flagW + 2.4 * strokeScale}
+                      height={flagH + 2.4 * strokeScale}
+                      rx={2.2 * strokeScale}
+                      fill="#FFFFFF"
+                      stroke={activeReveal.swatch.accent}
+                      strokeWidth={Math.max(0.5, 1 * strokeScale)}
+                    />
+                    <image
+                      href={revealFlagUrl}
+                      x={flagX}
+                      y={flagY}
+                      width={flagW}
+                      height={flagH}
+                      preserveAspectRatio="xMidYMid slice"
+                    />
+                  </g>
                 )}
-                y={Math.max(
-                  vb.y + 18 * strokeScale,
-                  activeReveal.actual.y - 12 * strokeScale
+
+                {mode === 'capital' && revealCapital && (
+                  <text
+                    x={clampedX}
+                    y={labelY + 13 * strokeScale}
+                    textAnchor={anchor}
+                    fontSize={Math.max(4.2, 10.5 * strokeScale)}
+                    fontWeight={700}
+                    fill="#4A5F75"
+                    stroke="#FFFFFF"
+                    strokeWidth={Math.max(1.4, 3.4 * strokeScale)}
+                    strokeLinejoin="round"
+                    style={{ paintOrder: 'stroke fill' }}
+                  >
+                    {revealCapital}
+                  </text>
                 )}
-                textAnchor={
-                  activeReveal.actual.x > vb.x + vb.width - 90 * strokeScale
-                    ? 'end'
-                    : activeReveal.actual.x < vb.x + 90 * strokeScale
-                      ? 'start'
-                      : 'middle'
-                }
-                fontSize={Math.max(5.5, 14 * strokeScale)}
-                fontWeight={800}
-                fill="#2B3544"
-                stroke="#FFFFFF"
-                strokeWidth={Math.max(1.8, 4.2 * strokeScale)}
-                strokeLinejoin="round"
-                style={{ paintOrder: 'stroke fill' }}
-              >
-                {activeReveal.countryName}
-              </text>
-            </g>
-          )}
+              </g>
+            );
+          })()}
 
         {/* Interactive ghost country outline (Outline mode only) */}
         {phase === 'playing' && mode === 'outline' && currentCountry && activeGhostTranslate && (
