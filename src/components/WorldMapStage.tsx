@@ -727,39 +727,42 @@ export function WorldMapStage({
           )}
       </svg>
 
-      {/* Floating country-name pill on hover/drag for Flag Drop & Capital Drop (works great on touch too!) */}
-      {showCountryLabelsOnHover && hoveredCountry && (
-        <div className="pointer-events-none absolute top-16 left-1/2 z-20 -translate-x-1/2 rounded-full border border-[#CADAE9] bg-white/94 px-4 py-1.5 text-sm font-bold text-[#2B3544] shadow-md backdrop-blur-md">
-          {hoveredCountry.name}
-        </div>
-      )}
-
-      {/* Floating flag / capital badge automatically attached to cursor (hover OR drag!) */}
+      {/* Floating flag / capital badge + hovered country name right around the cursor! */}
       {phase === 'playing' &&
         currentCountry &&
         mode !== 'outline' &&
-        (externalPointer ?? hoverClient) && (
-          <div
-            className="pointer-events-none fixed z-30 -translate-x-1/2 -translate-y-[135%]"
-            style={{
-              left: (externalPointer ?? hoverClient)!.clientX,
-              top: (externalPointer ?? hoverClient)!.clientY,
-            }}
-          >
-            {mode === 'flag' && flagUrl ? (
-              <img
-                src={flagUrl}
-                alt="Flag cursor"
-                className="h-9 w-14 rounded-lg border-2 border-white object-cover opacity-92 shadow-lg"
-              />
-            ) : (
-              <div className="flex items-center gap-1.5 rounded-full border border-[#DCE6F0] bg-white/94 px-3 py-1.5 text-xs font-bold whitespace-nowrap text-[#2B3544] opacity-95 shadow-lg">
-                <Landmark className="h-3.5 w-3.5 text-[#689EC4]" />
-                {getCapitalsLabel(currentCountry.id) || 'Capital'}
+        (externalPointer ?? hoverClient) && (() => {
+          const ptr = (externalPointer ?? hoverClient)!;
+          return (
+            <div
+              className="pointer-events-none fixed z-30"
+              style={{ left: ptr.clientX, top: ptr.clientY }}
+            >
+              {/* Flag or capital floating above cursor */}
+              <div className="absolute bottom-3.5 left-0 -translate-x-1/2">
+                {mode === 'flag' && flagUrl ? (
+                  <img
+                    src={flagUrl}
+                    alt="Flag cursor"
+                    className="h-9 w-14 rounded-lg border-2 border-white object-cover opacity-95 shadow-lg"
+                  />
+                ) : (
+                  <div className="flex items-center gap-1.5 rounded-full border border-[#DCE6F0] bg-white/95 px-3 py-1 text-xs font-bold whitespace-nowrap text-[#2B3544] shadow-lg">
+                    <Landmark className="h-3.5 w-3.5 text-[#689EC4]" />
+                    {getCapitalsLabel(currentCountry.id) || 'Capital'}
+                  </div>
+                )}
               </div>
-            )}
-          </div>
-        )}
+
+              {/* Hovered country name floating right below cursor (never obscured by magnifier!) */}
+              {hoveredCountry && (
+                <div className="absolute top-4 left-0 -translate-x-1/2 rounded-full border border-[#B8CEE0] bg-white/96 px-3 py-0.5 text-xs font-extrabold whitespace-nowrap text-[#2B3544] shadow-md">
+                  {hoveredCountry.name}
+                </div>
+              )}
+            </div>
+          );
+        })()}
       {/* Circular Magnifying Glass Lens (super smooth, non-scaling borders & crisp constant-size pins!) */}
       {effectiveLensZone && (
         <MagnifierLens
@@ -864,20 +867,28 @@ export function CountryPromptCard({
 
   return (
     <div className="pointer-events-auto flex w-[min(92vw,315px)] flex-col gap-2.5">
-      {/* Compact Last-Drop feedback pill (auto-advances immediately without blocking!) */}
+      {/* Compact Last-Drop feedback pill (shows flag + capital + score in ALL modes!) */}
       {lastResult && (
         <div
           key={lastResult.placedAt}
-          className="animate-pop-badge flex items-center justify-between gap-2 rounded-2xl border border-[#DCE6F0] bg-white/92 px-3.5 py-2 shadow-sm backdrop-blur-md"
+          className="animate-pop-badge flex items-center justify-between gap-2 rounded-2xl border border-[#DCE6F0] bg-white/92 px-3 py-2 shadow-sm backdrop-blur-md"
         >
           <div className="flex min-w-0 items-center gap-2">
-            <span
-              className="h-3 w-3 shrink-0 rounded-full border"
-              style={{
-                backgroundColor: lastResult.swatch.fill,
-                borderColor: lastResult.swatch.accent,
-              }}
-            />
+            {getFlagUrl(lastResult.countryId) ? (
+              <img
+                src={getFlagUrl(lastResult.countryId)!}
+                alt={`${lastResult.countryName} flag`}
+                className="h-5 w-7.5 shrink-0 rounded-[4px] border border-[#DCE5EE] object-cover shadow-xs"
+              />
+            ) : (
+              <span
+                className="h-3 w-3 shrink-0 rounded-full border"
+                style={{
+                  backgroundColor: lastResult.swatch.fill,
+                  borderColor: lastResult.swatch.accent,
+                }}
+              />
+            )}
             <div className="min-w-0">
               <p className="truncate text-xs font-bold text-[#2B3544]">
                 {lastResult.score < 1000 && (mode === 'flag' || mode === 'capital')
