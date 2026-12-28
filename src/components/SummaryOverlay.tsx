@@ -64,8 +64,12 @@ export function SummaryOverlay({
       dateKey: dailyDateKey,
     });
 
-    // Prefer native share sheet on mobile/tablets when available
-    if (typeof navigator !== 'undefined' && navigator.share) {
+    // Only use native share sheet on touch/mobile devices (desktop Windows Chrome shows an empty share dialog)
+    const isTouchDevice =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(pointer: coarse)').matches;
+
+    if (isTouchDevice && typeof navigator !== 'undefined' && navigator.share) {
       try {
         await navigator.share({ text });
         return;

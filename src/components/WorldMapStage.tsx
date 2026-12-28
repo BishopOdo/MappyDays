@@ -89,6 +89,17 @@ export function WorldMapStage({
     left: typeof window !== 'undefined' ? window.innerWidth / 2 : 600,
     top: typeof window !== 'undefined' ? window.innerHeight / 2 : 400,
   });
+  const [holdLensForReveal, setHoldLensForReveal] = useState(false);
+
+  // Release temporary lens hold once the slide-home reveal completes
+  useEffect(() => {
+    if (!activeReveal && holdLensForReveal) {
+      setHoldLensForReveal(false);
+      if (!pinnedLensId) {
+        setActiveLensId(null);
+      }
+    }
+  }, [activeReveal, holdLensForReveal, pinnedLensId]);
 
   const isWorldView = region === 'classic' || region === 'world';
   const vb = useMemo(() => {
@@ -497,12 +508,13 @@ export function WorldMapStage({
               );
             })}
 
-            {/* Clickable dot markers for small / microstate countries in the 197 pool (Flag & Capital modes) */}
-            {showCountryLabelsOnHover &&
+            {/* Clickable dot markers for small / microstate countries in the 197 pool (ALL modes!) */}
+            {phase !== 'menu' &&
               COUNTRIES.filter((c) => isIn197Pool(c.name) && c.area < 30).map((country) => {
                 const placed = placedMap.get(country.id);
                 const isActiveReveal = activeReveal?.countryId === country.id;
-                const isHovered = hoveredCountryId === country.id;
+                const isHovered =
+                  showCountryLabelsOnHover && hoveredCountryId === country.id;
                 const r = isHovered
                   ? Math.max(2.3, 4.4 * strokeScale)
                   : Math.max(1.8, 3.2 * strokeScale);
@@ -524,7 +536,7 @@ export function WorldMapStage({
                 return (
                   <circle
                     key={`marker-${country.id}`}
-                    data-country-id={country.id}
+                    data-country-id={showCountryLabelsOnHover ? country.id : undefined}
                     cx={country.anchor.x}
                     cy={country.anchor.y}
                     r={r}
@@ -535,6 +547,27 @@ export function WorldMapStage({
                   />
                 );
               })}
+          </g>
+        )}
+
+        {/* Pin markers for tiny countries in Outline Normal mode (coastlines only) */}
+        {!showBorders && (
+          <g>
+            {COUNTRIES.filter((c) => isIn197Pool(c.name) && c.area < 30).map((country) => {
+              const placed = placedMap.get(country.id);
+              const isActiveReveal = activeReveal?.countryId === country.id;
+              return (
+                <circle
+                  key={`norm-marker-${country.id}`}
+                  cx={country.anchor.x}
+                  cy={country.anchor.y}
+                  r={Math.max(1.7, 3.0 * strokeScale)}
+                  fill={placed && !isActiveReveal ? placed.swatch.fill : isActiveReveal ? activeReveal.swatch.fill : '#FFFFFF'}
+                  stroke={placed && !isActiveReveal ? placed.swatch.accent : isActiveReveal ? activeReveal.swatch.accent : '#7A93AA'}
+                  strokeWidth={Math.max(0.42, 0.88 * strokeScale)}
+                />
+              );
+            })}
           </g>
         )}
 
@@ -780,17 +813,35 @@ export function WorldMapStage({
           currentSwatch={currentSwatch}
           placedMap={placedMap}
           activeReveal={activeReveal}
+          isSlidingHome={isSlidingHome}
           hoveredCountryId={hoveredCountryId}
           isDraggingFromCard={isDraggingFromCard}
           externalPointer={externalPointer}
           onHoverCountry={setHoveredCountryId}
           onPlace={(x, y, sp, hitId) => {
-            closeLens();
+            // Keep the lens open for the slide-home reveal if the true country is inside the zoomed view!
+            const targetInLens =
+              currentCountry !== null &&
+              Math.hypot(
+                currentCountry.anchor.x - lensCenter.x,
+                currentCountry.anchor.y - lensCenter.y
+              ) <= 41;
+            if (targetInLens) {
+              setHoldLensForReveal(true);
+            } else {
+              setHoldLensForReveal(false);
+              closeLens();
+            }
             onPlace(x, y, sp, hitId);
           }}
           onPan={panLens}
-          onClose={closeLens}
-          onMouseLeaveLens={closeLens}
+          onClose={() => {
+            setHoldLensForReveal(false);
+            closeLens();
+          }}
+          onMouseLeaveLens={() => {
+            if (!holdLensForReveal) closeLens();
+          }}
         />
       )}
 

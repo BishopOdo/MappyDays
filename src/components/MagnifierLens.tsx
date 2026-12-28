@@ -6,7 +6,9 @@ import {
   MAP_VIEWBOX,
   type CountryDatum,
 } from '../data/countries.generated';
+import { getCapitalsLabel, getFlagUrl } from '../data/countryMeta';
 import { isIn197Pool } from '../data/gameConfig';
+import { wrappedDx } from '../utils/scoring';
 import type {
   DifficultyMode,
   GameMode,
@@ -25,6 +27,7 @@ interface MagnifierLensProps {
   currentSwatch: PastelSwatch;
   placedMap: Map<string, PlacementResult>;
   activeReveal: PlacementResult | null;
+  isSlidingHome: boolean;
   hoveredCountryId: string | null;
   isDraggingFromCard: boolean;
   externalPointer: { clientX: number; clientY: number } | null;
@@ -62,6 +65,7 @@ export function MagnifierLens({
   currentSwatch,
   placedMap,
   activeReveal,
+  isSlidingHome,
   hoveredCountryId,
   isDraggingFromCard,
   externalPointer,
@@ -224,6 +228,25 @@ export function MagnifierLens({
         : lensHoverPoint
       : null;
 
+  const revealCountry = activeReveal
+    ? COUNTRIES.find((c) => c.id === activeReveal.countryId) || null
+    : null;
+  const revealWrappedDx = activeReveal
+    ? wrappedDx(activeReveal.guess.x, activeReveal.actual.x)
+    : 0;
+  const revealLineEndX = activeReveal
+    ? activeReveal.guess.x - revealWrappedDx
+    : 0;
+  const revealOffset = activeReveal
+    ? isSlidingHome
+      ? { x: 0, y: 0 }
+      : {
+          x: revealWrappedDx,
+          y: activeReveal.guess.y - activeReveal.actual.y,
+        }
+    : null;
+  const revealMode = activeReveal?.mode ?? mode;
+
   const arrowBtnClass =
     'pointer-events-auto absolute flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-[#C8D9E8] bg-white/94 text-[#435B73] shadow-md backdrop-blur-md transition hover:scale-110 hover:bg-[#EDF5FC] hover:text-[#1F3A56] active:scale-95';
 
@@ -296,8 +319,9 @@ export function MagnifierLens({
                   strokeLinejoin="round"
                 />
                 {Array.from(placedMap.values()).map((placed) => {
+                  const isActiveReveal = activeReveal?.countryId === placed.countryId;
                   const country = COUNTRIES.find((c) => c.id === placed.countryId);
-                  if (!country) return null;
+                  if (!country || isActiveReveal) return null;
                   return (
                     <path
                       key={`lens-placed-${country.id}`}
@@ -310,6 +334,17 @@ export function MagnifierLens({
                     />
                   );
                 })}
+                {activeReveal && revealCountry && (
+                  <path
+                    d={revealCountry.d}
+                    fill={`${activeReveal.swatch.fill}55`}
+                    stroke={activeReveal.swatch.accent}
+                    strokeWidth={1.2}
+                    strokeDasharray="3 3"
+                    vectorEffect="non-scaling-stroke"
+                    strokeLinejoin="round"
+                  />
+                )}
               </g>
             ) : (
               <g>
@@ -355,42 +390,156 @@ export function MagnifierLens({
                     />
                   );
                 })}
+              </g>
+            )}
 
-                {/* Constant screen-space dot markers (spread cleanly apart inside the lens!) */}
-                {showCountryLabelsOnHover &&
-                  COUNTRIES.filter((c) => isIn197Pool(c.name) && c.area < 30).map(
-                    (country) => {
-                      const placed = placedMap.get(country.id);
-                      const isActiveReveal = activeReveal?.countryId === country.id;
-                      const isHovered = hoveredCountryId === country.id;
+            {/* Constant screen-space dot markers for tiny 197 countries (ALL modes!) */}
+            {COUNTRIES.filter((c) => isIn197Pool(c.name) && c.area < 30).map(
+              (country) => {
+                const placed = placedMap.get(country.id);
+                const isActiveReveal = activeReveal?.countryId === country.id;
+                const isHovered =
+                  showCountryLabelsOnHover && hoveredCountryId === country.id;
 
-                      let fill = '#FFFFFF';
-                      let stroke = '#5A7894';
-                      if (placed && !isActiveReveal) {
-                        fill = placed.swatch.fill;
-                        stroke = placed.swatch.accent;
-                      } else if (isActiveReveal) {
-                        fill = activeReveal.swatch.fill;
-                        stroke = activeReveal.swatch.accent;
-                      } else if (isHovered) {
-                        fill = '#D7EBF9';
-                        stroke = '#31628B';
-                      }
+                let fill = '#FFFFFF';
+                let stroke = '#5A7894';
+                if (placed && !isActiveReveal) {
+                  fill = placed.swatch.fill;
+                  stroke = placed.swatch.accent;
+                } else if (isActiveReveal) {
+                  fill = activeReveal.swatch.fill;
+                  stroke = activeReveal.swatch.accent;
+                } else if (isHovered) {
+                  fill = '#D7EBF9';
+                  stroke = '#31628B';
+                }
 
-                      return (
-                        <circle
-                          key={`lens-marker-${country.id}`}
-                          data-country-id={country.id}
-                          cx={country.anchor.x}
-                          cy={country.anchor.y}
-                          r={isHovered ? markerHoverRadiusSvg : markerRadiusSvg}
-                          fill={fill}
-                          stroke={stroke}
-                          strokeWidth={1.5}
-                          vectorEffect="non-scaling-stroke"
-                        />
-                      );
-                    }
+                return (
+                  <circle
+                    key={`lens-marker-${country.id}`}
+                    data-country-id={showCountryLabelsOnHover ? country.id : undefined}
+                    cx={country.anchor.x}
+                    cy={country.anchor.y}
+                    r={isHovered ? markerHoverRadiusSvg : markerRadiusSvg}
+                    fill={fill}
+                    stroke={stroke}
+                    strokeWidth={1.5}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                );
+              }
+            )}
+
+            {/* In-lens slide-home reveal animation + connector line when target is inside lens! */}
+            {activeReveal && revealCountry && revealOffset && (
+              <g pointerEvents="none">
+                {activeReveal.svgDistance > 0.6 && (
+                  <line
+                    x1={activeReveal.guess.x}
+                    y1={activeReveal.guess.y}
+                    x2={revealLineEndX}
+                    y2={activeReveal.actual.y}
+                    stroke={activeReveal.swatch.accent}
+                    strokeWidth={1.8}
+                    strokeDasharray="4 4"
+                    vectorEffect="non-scaling-stroke"
+                    opacity={0.85}
+                  />
+                )}
+                <circle
+                  cx={activeReveal.guess.x}
+                  cy={activeReveal.guess.y}
+                  r={4.2 * svgUnitsPerPx}
+                  fill="#FFFFFF"
+                  stroke={activeReveal.swatch.accent}
+                  strokeWidth={1.6}
+                  vectorEffect="non-scaling-stroke"
+                />
+                <g
+                  style={{
+                    transform: `translate(${revealOffset.x}px, ${revealOffset.y}px)`,
+                    transition: isSlidingHome
+                      ? 'transform 750ms cubic-bezier(0.22, 1, 0.36, 1)'
+                      : 'none',
+                  }}
+                >
+                  <path
+                    d={revealCountry.d}
+                    fill={activeReveal.swatch.fill}
+                    stroke={activeReveal.swatch.accent}
+                    strokeWidth={1.6}
+                    vectorEffect="non-scaling-stroke"
+                    strokeLinejoin="round"
+                  />
+                </g>
+
+                {/* Name + flag/capital callout inside lens on misses */}
+                {activeReveal.score < 1000 &&
+                  (revealMode === 'flag' || revealMode === 'capital') && (
+                    <g>
+                      <circle
+                        cx={activeReveal.actual.x}
+                        cy={activeReveal.actual.y}
+                        r={9.5 * svgUnitsPerPx}
+                        fill="none"
+                        stroke={activeReveal.swatch.accent}
+                        strokeWidth={2}
+                        vectorEffect="non-scaling-stroke"
+                      />
+                      <text
+                        x={activeReveal.actual.x}
+                        y={activeReveal.actual.y - 13 * svgUnitsPerPx}
+                        textAnchor="middle"
+                        fontSize={13.5 * svgUnitsPerPx}
+                        fontWeight={800}
+                        fill="#2B3544"
+                        stroke="#FFFFFF"
+                        strokeWidth={3.8 * svgUnitsPerPx}
+                        strokeLinejoin="round"
+                        style={{ paintOrder: 'stroke fill' }}
+                      >
+                        {activeReveal.countryName}
+                      </text>
+                      {revealMode === 'flag' && getFlagUrl(activeReveal.countryId) && (
+                        <g>
+                          <rect
+                            x={activeReveal.actual.x - 13 * svgUnitsPerPx}
+                            y={activeReveal.actual.y + 5 * svgUnitsPerPx}
+                            width={26 * svgUnitsPerPx}
+                            height={17 * svgUnitsPerPx}
+                            rx={2 * svgUnitsPerPx}
+                            fill="#FFFFFF"
+                            stroke={activeReveal.swatch.accent}
+                            strokeWidth={1}
+                            vectorEffect="non-scaling-stroke"
+                          />
+                          <image
+                            href={getFlagUrl(activeReveal.countryId)!}
+                            x={activeReveal.actual.x - 12 * svgUnitsPerPx}
+                            y={activeReveal.actual.y + 6 * svgUnitsPerPx}
+                            width={24 * svgUnitsPerPx}
+                            height={15 * svgUnitsPerPx}
+                            preserveAspectRatio="xMidYMid slice"
+                          />
+                        </g>
+                      )}
+                      {revealMode === 'capital' && getCapitalsLabel(activeReveal.countryId) && (
+                        <text
+                          x={activeReveal.actual.x}
+                          y={activeReveal.actual.y + 18 * svgUnitsPerPx}
+                          textAnchor="middle"
+                          fontSize={10.5 * svgUnitsPerPx}
+                          fontWeight={700}
+                          fill="#4A5F75"
+                          stroke="#FFFFFF"
+                          strokeWidth={3 * svgUnitsPerPx}
+                          strokeLinejoin="round"
+                          style={{ paintOrder: 'stroke fill' }}
+                        >
+                          {getCapitalsLabel(activeReveal.countryId)}
+                        </text>
+                      )}
+                    </g>
                   )}
               </g>
             )}
