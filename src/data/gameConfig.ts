@@ -46,13 +46,14 @@ export interface ZoomPreset {
 }
 
 export const CONTINENT_ZOOM_PRESETS: ZoomPreset[] = [
-  { id: 'world', label: 'World', viewBox: { x: 0, y: 0, width: 1000, height: 500 } },
-  { id: 'na', label: 'N. Am', viewBox: { x: 105, y: 18, width: 350, height: 260 } },
-  { id: 'sa', label: 'S. Am', viewBox: { x: 180, y: 235, width: 250, height: 245 } },
-  { id: 'eu', label: 'Europe', viewBox: { x: 375, y: 36, width: 215, height: 155 } },
-  { id: 'af', label: 'Africa', viewBox: { x: 380, y: 150, width: 265, height: 270 } },
-  { id: 'as', label: 'Asia', viewBox: { x: 500, y: 70, width: 375, height: 280 } },
-  { id: 'oc', label: 'Oceania', viewBox: { x: 745, y: 255, width: 250, height: 225 } },
+  // Extra open ocean on the left so the bottom-left prompt card NEVER covers South America!
+  { id: 'world', label: 'World', viewBox: { x: -130, y: 0, width: 1130, height: 505 } },
+  { id: 'na', label: 'N. Am', viewBox: { x: 45, y: 18, width: 410, height: 260 } },
+  { id: 'sa', label: 'S. Am', viewBox: { x: 105, y: 235, width: 320, height: 245 } },
+  { id: 'eu', label: 'Europe', viewBox: { x: 345, y: 36, width: 245, height: 155 } },
+  { id: 'af', label: 'Africa', viewBox: { x: 340, y: 150, width: 300, height: 270 } },
+  { id: 'as', label: 'Asia', viewBox: { x: 465, y: 70, width: 405, height: 280 } },
+  { id: 'oc', label: 'Oceania', viewBox: { x: 695, y: 255, width: 305, height: 225 } },
 ];
 
 export const HOTSPOT_ZOOM_PRESETS: ZoomPreset[] = [
@@ -133,10 +134,10 @@ export function getRegionViewBox(region: RegionFilter): {
     case 'world':
     default:
       return {
-        x: MAP_VIEWBOX.x,
-        y: MAP_VIEWBOX.y,
-        width: MAP_VIEWBOX.width,
-        height: MAP_VIEWBOX.height,
+        x: -130,
+        y: 0,
+        width: 1130,
+        height: 505,
       };
   }
 }

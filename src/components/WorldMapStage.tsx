@@ -56,6 +56,7 @@ interface WorldMapStageProps {
   placedMap: Map<string, PlacementResult>;
   activeReveal: PlacementResult | null;
   isSlidingHome: boolean;
+  isRevealing: boolean;
   isDraggingFromCard: boolean;
   externalPointer: { clientX: number; clientY: number } | null;
   onPlace: (
@@ -67,7 +68,7 @@ interface WorldMapStageProps {
 }
 
 const MIN_VB_WIDTH = 72;
-const MAX_VB_WIDTH = MAP_VIEWBOX.width;
+const MAX_VB_WIDTH = 1130;
 
 function getCountryIdAtPoint(clientX: number, clientY: number): string | null {
   const els = document.elementsFromPoint(clientX, clientY);
@@ -79,15 +80,13 @@ function getCountryIdAtPoint(clientX: number, clientY: number): string | null {
 }
 
 function clampViewBox(vb: ViewBoxState): ViewBoxState {
-  const aspect = MAP_VIEWBOX.height / MAP_VIEWBOX.width;
+  const aspect = 505 / 1130;
   const width = Math.min(MAX_VB_WIDTH, Math.max(MIN_VB_WIDTH, vb.width));
   const height = width * aspect;
-  const padX = Math.max(0, (width - MAP_VIEWBOX.width) * 0.15);
-  const padY = Math.max(0, (height - MAP_VIEWBOX.height) * 0.15);
-  const minX = MAP_VIEWBOX.x - padX;
-  const maxX = MAP_VIEWBOX.x + MAP_VIEWBOX.width - width + padX;
-  const minY = MAP_VIEWBOX.y - padY;
-  const maxY = MAP_VIEWBOX.y + MAP_VIEWBOX.height - height + padY;
+  const minX = -140;
+  const maxX = Math.max(minX, MAP_VIEWBOX.x + MAP_VIEWBOX.width + 18 - width);
+  const minY = -12;
+  const maxY = Math.max(minY, MAP_VIEWBOX.y + MAP_VIEWBOX.height + 12 - height);
   return {
     x: Math.min(maxX, Math.max(minX, vb.x)),
     y: Math.min(maxY, Math.max(minY, vb.y)),
@@ -121,6 +120,7 @@ export function WorldMapStage({
   placedMap,
   activeReveal,
   isSlidingHome,
+  isRevealing,
   isDraggingFromCard,
   externalPointer,
   onPlace,
@@ -258,9 +258,15 @@ export function WorldMapStage({
     y: number;
     screenPercent: { x: number; y: number };
   } | null>(null);
+  const [touchOutlineAim, setTouchOutlineAim] = useState<{
+    x: number;
+    y: number;
+    screenPercent: { x: number; y: number };
+  } | null>(null);
 
   useEffect(() => {
     setSelectedTouchCountry(null);
+    setTouchOutlineAim(null);
     if (phase !== 'playing') {
       setHoverPoint(null);
       setHoverClient(null);
@@ -268,14 +274,20 @@ export function WorldMapStage({
     }
   }, [phase, currentCountry?.id]);
 
+  // Freeze borders & mode during the slide-home reveal so borders never flicker prematurely!
+  const effectiveDisplayMode: GameMode =
+    isRevealing && activeReveal?.mode ? activeReveal.mode : mode;
+
   const showBorders =
     phase === 'menu' ||
-    mode === 'flag' ||
-    mode === 'capital' ||
+    effectiveDisplayMode === 'flag' ||
+    effectiveDisplayMode === 'capital' ||
     difficulty === 'easy';
 
   const showCountryLabelsOnHover =
-    phase === 'playing' && (mode === 'flag' || mode === 'capital');
+    phase === 'playing' &&
+    !isRevealing &&
+    (mode === 'flag' || mode === 'capital');
 
   const clientToSvg = (
     clientX: number,
@@ -292,10 +304,17 @@ export function WorldMapStage({
     return { x: svgPt.x, y: svgPt.y };
   };
 
-  // Track active pointers for smooth 2-finger pinch-to-zoom & pan on touch screens!
+  // Track active pointers for Google-Maps-style 1-finger pan + 2-finger pinch-to-zoom!
   const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const pinchRef = useRef<{ dist: number; vb: ViewBoxState; midSvg: { x: number; y: number } } | null>(null);
-  const rightPanRef = useRef<{ startX: number; startY: number; vb: ViewBoxState; moved: boolean } | null>(null);
+  const panDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    vb: ViewBoxState;
+    moved: boolean;
+  } | null>(null);
+  const gestureBlockDropRef = useRef(false);
 
   const handleWheel = (e: React.WheelEvent<SVGSVGElement>) => {
     if (phase === 'menu') return;
@@ -308,7 +327,7 @@ export function WorldMapStage({
     if (phase === 'menu') return;
     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
-    // 2-finger pinch start
+    // 2-finger pinch start — block dropping until all fingers lift!
     if (pointersRef.current.size === 2) {
       const [p1, p2] = Array.from(pointersRef.current.values());
       const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
@@ -316,18 +335,26 @@ export function WorldMapStage({
       if (mid && dist > 10) {
         pinchRef.current = { dist, vb: { ...vbRef.current }, midSvg: mid };
       }
+      gestureBlockDropRef.current = true;
+      panDragRef.current = null;
       return;
     }
 
-    // Desktop right-click / middle-click drag pan
-    if (e.button === 1 || e.button === 2) {
-      rightPanRef.current = {
+    // 1-finger touch OR desktop mouse drag (pan if moved > 8px, tap/click otherwise!)
+    if (pointersRef.current.size === 1) {
+      gestureBlockDropRef.current = false;
+      panDragRef.current = {
+        pointerId: e.pointerId,
         startX: e.clientX,
         startY: e.clientY,
         vb: { ...vbRef.current },
         moved: false,
       };
-      e.currentTarget.setPointerCapture(e.pointerId);
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore capture errors on synthetic events
+      }
     }
   };
 
@@ -336,7 +363,7 @@ export function WorldMapStage({
       pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     }
 
-    // Handle active 2-finger pinch-to-zoom
+    // 2-finger pinch-to-zoom
     if (pointersRef.current.size === 2 && pinchRef.current) {
       const [p1, p2] = Array.from(pointersRef.current.values());
       const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
@@ -358,26 +385,30 @@ export function WorldMapStage({
       return;
     }
 
-    // Handle desktop right/middle drag pan
-    if (rightPanRef.current && svgRef.current) {
-      const rect = svgRef.current.getBoundingClientRect();
-      const dxPx = e.clientX - rightPanRef.current.startX;
-      const dyPx = e.clientY - rightPanRef.current.startY;
-      if (Math.hypot(dxPx, dyPx) > 4) rightPanRef.current.moved = true;
-      const scaleX = rightPanRef.current.vb.width / rect.width;
-      const scaleY = rightPanRef.current.vb.height / rect.height;
-      const next = clampViewBox({
-        ...rightPanRef.current.vb,
-        x: rightPanRef.current.vb.x - dxPx * scaleX,
-        y: rightPanRef.current.vb.y - dyPx * scaleY,
-      });
-      setTargetVb(next);
-      setVb(next);
-      return;
+    // 1-finger pan (touch) OR mouse drag pan (only activates after moving > 8px!)
+    if (panDragRef.current && panDragRef.current.pointerId === e.pointerId && svgRef.current) {
+      const dxPx = e.clientX - panDragRef.current.startX;
+      const dyPx = e.clientY - panDragRef.current.startY;
+      if (Math.hypot(dxPx, dyPx) > 8) {
+        panDragRef.current.moved = true;
+      }
+      if (panDragRef.current.moved) {
+        const rect = svgRef.current.getBoundingClientRect();
+        const scaleX = panDragRef.current.vb.width / rect.width;
+        const scaleY = panDragRef.current.vb.height / rect.height;
+        const next = clampViewBox({
+          ...panDragRef.current.vb,
+          x: panDragRef.current.vb.x - dxPx * scaleX,
+          y: panDragRef.current.vb.y - dyPx * scaleY,
+        });
+        setTargetVb(next);
+        setVb(next);
+        return;
+      }
     }
 
     if (phase !== 'playing' || isDraggingFromCard) return;
-    if (e.pointerType === 'touch') return; // Touch uses tap-to-aim instead of hover
+    if (e.pointerType === 'touch') return;
 
     const pt = clientToSvg(e.clientX, e.clientY);
     setHoverPoint(pt);
@@ -394,9 +425,10 @@ export function WorldMapStage({
     hitCountryId: string | null
   ) => {
     setSelectedTouchCountry(null);
+    setTouchOutlineAim(null);
 
     // If zoomed in and the true country is OUTSIDE the current viewport, smoothly zoom out so player sees the slide!
-    if (currentCountry) {
+    if (currentCountry && !isRevealing) {
       const cur = targetVbRef.current;
       const inView =
         currentCountry.anchor.x >= cur.x - 10 &&
@@ -412,16 +444,20 @@ export function WorldMapStage({
   };
 
   const handlePointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
-    const wasPinching = pinchRef.current !== null;
+    const wasPinch = pinchRef.current !== null || gestureBlockDropRef.current;
+    const wasPan = panDragRef.current?.moved === true;
     pointersRef.current.delete(e.pointerId);
+
     if (pointersRef.current.size < 2) {
       pinchRef.current = null;
     }
-    if (rightPanRef.current) {
-      rightPanRef.current = null;
-      return;
+    if (pointersRef.current.size === 0) {
+      panDragRef.current = null;
+      gestureBlockDropRef.current = false;
     }
-    if (wasPinching || phase !== 'playing' || isDraggingFromCard) return;
+
+    // NEVER drop when ending a pinch, a pan drag, or a right/middle mouse drag!
+    if (wasPinch || wasPan || phase !== 'playing' || isDraggingFromCard) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
 
     const pt = clientToSvg(e.clientX, e.clientY);
@@ -432,21 +468,32 @@ export function WorldMapStage({
       y: (e.clientY / window.innerHeight) * 100,
     };
 
-    // On touch screens in Flag/Capital mode: 1st tap aims & shows country name; 2nd tap (or Confirm button) drops!
-    if (e.pointerType === 'touch' && showCountryLabelsOnHover) {
-      if (hitId && selectedTouchCountry?.id !== hitId) {
-        const hitCountry = COUNTRIES.find((c) => c.id === hitId);
-        if (hitCountry) {
-          setSelectedTouchCountry({
-            id: hitId,
-            name: hitCountry.name,
-            x: pt.x,
-            y: pt.y,
-            screenPercent,
-          });
-          setHoveredCountryId(hitId);
-          return;
+    // Clicking during the reveal animation cleanly skips to the next turn
+    if (isRevealing) {
+      onPlace(pt.x, pt.y, screenPercent, hitId);
+      return;
+    }
+
+    // Touch screen: tap aims cleanly first (zero accidental drops!)
+    if (e.pointerType === 'touch') {
+      if (showCountryLabelsOnHover) {
+        if (hitId && selectedTouchCountry?.id !== hitId) {
+          const hitCountry = COUNTRIES.find((c) => c.id === hitId);
+          if (hitCountry) {
+            setSelectedTouchCountry({
+              id: hitId,
+              name: hitCountry.name,
+              x: pt.x,
+              y: pt.y,
+              screenPercent,
+            });
+            setHoveredCountryId(hitId);
+            return;
+          }
         }
+      } else if (mode === 'outline') {
+        setTouchOutlineAim({ x: pt.x, y: pt.y, screenPercent });
+        return;
       }
     }
 
@@ -518,9 +565,13 @@ export function WorldMapStage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isDraggingFromCard, externalPointer, vb]);
 
-  const activeGhostPoint = isDraggingFromCard ? dragSvgPoint : hoverPoint;
+  const activeGhostPoint = isDraggingFromCard
+    ? dragSvgPoint
+    : touchOutlineAim
+      ? { x: touchOutlineAim.x, y: touchOutlineAim.y }
+      : hoverPoint;
   const activeGhostTranslate =
-    mode === 'outline' && activeGhostPoint && currentCountry
+    !isRevealing && mode === 'outline' && activeGhostPoint && currentCountry
       ? `translate(${activeGhostPoint.x - currentCountry.anchor.x}, ${
           activeGhostPoint.y - currentCountry.anchor.y
         })`
@@ -943,8 +994,9 @@ export function WorldMapStage({
           )}
       </svg>
 
-      {/* Desktop cursor-attached flag / capital badge + hovered country name */}
+      {/* Desktop cursor-attached flag / capital badge + hovered country name (hidden during reveal!) */}
       {phase === 'playing' &&
+        !isRevealing &&
         !isTouchDevice &&
         currentCountry &&
         mode !== 'outline' &&
@@ -977,6 +1029,30 @@ export function WorldMapStage({
             </div>
           );
         })()}
+
+      {/* Touch-screen Tap-to-Confirm pill for Outline mode (zero accidental drops!) */}
+      {phase === 'playing' && !isRevealing && touchOutlineAim && mode === 'outline' && currentCountry && (
+        <div className="pointer-events-auto absolute top-14 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full border border-[#A6C4DD] bg-white/96 py-1 pr-1.5 pl-3.5 shadow-lg backdrop-blur-md">
+          <span className="text-xs font-extrabold text-[#2B3544]">
+            Place {currentCountry.name}?
+          </span>
+          <button
+            type="button"
+            onClick={() =>
+              commitPlace(
+                touchOutlineAim.x,
+                touchOutlineAim.y,
+                touchOutlineAim.screenPercent,
+                null
+              )
+            }
+            className="flex cursor-pointer items-center gap-1 rounded-full bg-[#3D5268] px-3 py-1 text-[11px] font-bold text-white active:scale-95"
+          >
+            <Check className="h-3.5 w-3.5" />
+            Drop here
+          </button>
+        </div>
+      )}
 
       {/* Touch-screen Tap-to-Confirm pill (never obscured by your fingertip!) */}
       {phase === 'playing' && selectedTouchCountry && showCountryLabelsOnHover && (

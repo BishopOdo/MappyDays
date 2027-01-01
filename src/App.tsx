@@ -92,6 +92,7 @@ export default function App() {
   const [results, setResults] = useState<PlacementResult[]>([]);
   const [activeReveal, setActiveReveal] = useState<PlacementResult | null>(null);
   const [isSlidingHome, setIsSlidingHome] = useState(false);
+  const [isRevealing, setIsRevealing] = useState(false);
   const [showHint, setShowHint] = useState(false);
   const [streak, setStreak] = useState(0);
   const [isNewBest, setIsNewBest] = useState(false);
@@ -147,27 +148,23 @@ export default function App() {
   } | null>(null);
 
   const slideStartTimerRef = useRef<number | null>(null);
-  const slideClearTimerRef = useRef<number | null>(null);
+  const advanceTimerRef = useRef<number | null>(null);
   const celebrationTimerRef = useRef<number | null>(null);
-  const finishTimerRef = useRef<number | null>(null);
   const totalScoreRef = useRef(0);
+  const pendingNextIndexRef = useRef<number | null>(null);
 
   const clearTimers = () => {
     if (slideStartTimerRef.current !== null) {
       window.clearTimeout(slideStartTimerRef.current);
       slideStartTimerRef.current = null;
     }
-    if (slideClearTimerRef.current !== null) {
-      window.clearTimeout(slideClearTimerRef.current);
-      slideClearTimerRef.current = null;
+    if (advanceTimerRef.current !== null) {
+      window.clearTimeout(advanceTimerRef.current);
+      advanceTimerRef.current = null;
     }
     if (celebrationTimerRef.current !== null) {
       window.clearTimeout(celebrationTimerRef.current);
       celebrationTimerRef.current = null;
-    }
-    if (finishTimerRef.current !== null) {
-      window.clearTimeout(finishTimerRef.current);
-      finishTimerRef.current = null;
     }
   };
 
@@ -232,6 +229,8 @@ export default function App() {
       }
       setActiveReveal(null);
       setIsSlidingHome(false);
+      setIsRevealing(false);
+      pendingNextIndexRef.current = null;
       setIsDraggingFromCard(false);
       setExternalPointer(null);
       setPhase('summary');
@@ -291,6 +290,8 @@ export default function App() {
       setResults([]);
       setActiveReveal(null);
       setIsSlidingHome(false);
+      setIsRevealing(false);
+      pendingNextIndexRef.current = null;
       setShowHint(false);
       setStreak(0);
       setIsNewBest(false);
@@ -318,6 +319,8 @@ export default function App() {
     setResults([]);
     setActiveReveal(null);
     setIsSlidingHome(false);
+    setIsRevealing(false);
+    pendingNextIndexRef.current = null;
     setShowHint(false);
     setStreak(0);
     setIsNewBest(false);
@@ -329,6 +332,37 @@ export default function App() {
     playPickupSound(muted);
   }, [muted]);
 
+  const advanceAfterReveal = useCallback(() => {
+    if (advanceTimerRef.current !== null) {
+      window.clearTimeout(advanceTimerRef.current);
+      advanceTimerRef.current = null;
+    }
+    const nextIdx = pendingNextIndexRef.current;
+    pendingNextIndexRef.current = null;
+    setActiveReveal(null);
+    setIsSlidingHome(false);
+    setIsRevealing(false);
+    setShowHint(false);
+
+    if (nextIdx === null) return;
+
+    if (nextIdx >= deck.length) {
+      if (isTimed) {
+        setDeck(
+          shuffle(filterCountries(COUNTRIES, settings.region)).map((c) => ({
+            country: c,
+            mode: settings.mode,
+          }))
+        );
+        setCurrentIndex(0);
+      } else {
+        finishRound(totalScoreRef.current);
+      }
+    } else {
+      setCurrentIndex(nextIdx);
+    }
+  }, [deck.length, finishRound, isTimed, settings.mode, settings.region]);
+
   const handlePlace = useCallback(
     (
       x: number,
@@ -337,6 +371,11 @@ export default function App() {
       hitCountryId: string | null
     ) => {
       if (phase !== 'playing' || !currentCountry) return;
+      // Clicking during the reveal animation skips cleanly to the next question!
+      if (isRevealing) {
+        advanceAfterReveal();
+        return;
+      }
 
       const isBorderMode = currentMode === 'flag' || currentMode === 'capital';
       const exactCountryHit = isBorderMode && hitCountryId === currentCountry.id;
@@ -376,10 +415,10 @@ export default function App() {
         placedAt: now,
       };
 
-      const updatedTotal = totalScoreRef.current + outcome.score;
       setResults((prev) => [...prev, placement]);
       setActiveReveal(placement);
       setIsSlidingHome(false);
+      setIsRevealing(true);
       setIsDraggingFromCard(false);
       setExternalPointer(null);
       setShowHint(false);
@@ -399,62 +438,52 @@ export default function App() {
       if (slideStartTimerRef.current !== null) {
         window.clearTimeout(slideStartTimerRef.current);
       }
-      if (slideClearTimerRef.current !== null) {
-        window.clearTimeout(slideClearTimerRef.current);
+      if (advanceTimerRef.current !== null) {
+        window.clearTimeout(advanceTimerRef.current);
       }
+
+      // Brief pause so the player registers the drop, then smoothly glide home — keeping borders & cursor frozen!
       slideStartTimerRef.current = window.setTimeout(() => {
         setIsSlidingHome(true);
-      }, 60);
-      const revealDurationMs =
-        isBorderMode && outcome.score < MAX_SCORE_PER_COUNTRY ? 2600 : 1250;
-      slideClearTimerRef.current = window.setTimeout(() => {
-        setActiveReveal((curr) => (curr?.placedAt === now ? null : curr));
-        setIsSlidingHome(false);
-      }, revealDurationMs);
+      }, 120);
 
-      const nextIndex = currentIndex + 1;
-      if (nextIndex >= deck.length) {
-        if (isTimed) {
-          setDeck(
-            shuffle(filterCountries(COUNTRIES, settings.region)).map((c) => ({
-              country: c,
-              mode: settings.mode,
-            }))
-          );
-          setCurrentIndex(0);
-        } else {
-          finishTimerRef.current = window.setTimeout(() => {
-            finishRound(updatedTotal);
-          }, 950);
-        }
-      } else {
-        setCurrentIndex(nextIndex);
-      }
+      pendingNextIndexRef.current = currentIndex + 1;
+      const revealDurationMs = isTimed
+        ? 650
+        : isBorderMode && outcome.score < MAX_SCORE_PER_COUNTRY
+          ? 2000
+          : 1200;
+
+      advanceTimerRef.current = window.setTimeout(() => {
+        advanceAfterReveal();
+      }, revealDurationMs);
     },
     [
+      advanceAfterReveal,
       currentCountry,
       currentIndex,
       currentMode,
       currentSwatch,
-      deck.length,
-      finishRound,
+      isRevealing,
       isTimed,
       muted,
       phase,
-      settings.mode,
-      settings.region,
     ]
   );
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (phase === 'playing' && e.key.toLowerCase() === 'h') {
+      if (phase !== 'playing') return;
+      if (isRevealing && (e.key === ' ' || e.key === 'Enter')) {
+        e.preventDefault();
+        advanceAfterReveal();
+      } else if (e.key.toLowerCase() === 'h') {
         setShowHint((prev) => !prev);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [phase]);
+  }, [advanceAfterReveal, isRevealing, phase]);
 
   useEffect(() => {
     if (!isDraggingFromCard) return;
@@ -484,7 +513,7 @@ export default function App() {
   }, [isDraggingFromCard]);
 
   const handleCardDragStart = (e: React.PointerEvent) => {
-    if (phase !== 'playing') return;
+    if (phase !== 'playing' || isRevealing) return;
     e.preventDefault();
     setIsDraggingFromCard(true);
     setExternalPointer({ clientX: e.clientX, clientY: e.clientY });
@@ -522,6 +551,7 @@ export default function App() {
         placedMap={placedMap}
         activeReveal={activeReveal}
         isSlidingHome={isSlidingHome}
+        isRevealing={isRevealing}
         isDraggingFromCard={isDraggingFromCard}
         externalPointer={externalPointer}
         onPlace={handlePlace}
@@ -588,7 +618,7 @@ export default function App() {
             ) : (
               <>
                 <span className="text-xs font-bold text-[#44566B]">
-                  {Math.min(results.length + 1, deck.length)} / {deck.length}
+                  {Math.min(results.length + (isRevealing ? 0 : 1), deck.length)} / {deck.length}
                 </span>
                 {deck.length <= 20 && (
                   <div className="hidden items-center gap-1 sm:flex">
