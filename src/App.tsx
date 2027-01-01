@@ -3,7 +3,10 @@ import {
   Flame,
   Globe2,
   Home,
+  Maximize2,
+  Minimize2,
   RotateCcw,
+  Smartphone,
   Timer,
   Volume2,
   VolumeX,
@@ -93,11 +96,49 @@ export default function App() {
   const [streak, setStreak] = useState(0);
   const [isNewBest, setIsNewBest] = useState(false);
   const [timeLeft, setTimeLeft] = useState(TIMED_START_SECONDS);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [celebration, setCelebration] = useState<{
     id: number;
     x: number;
     y: number;
   } | null>(null);
+
+  const canFullscreen =
+    typeof document !== 'undefined' &&
+    Boolean(document.documentElement.requestFullscreen);
+
+  useEffect(() => {
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  const toggleFullscreen = async () => {
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch {
+      // Browser declined fullscreen request (e.g., iOS Safari)
+    }
+  };
+
+  const tryEnterFullscreenOnTouch = () => {
+    try {
+      if (
+        typeof window !== 'undefined' &&
+        window.matchMedia('(pointer: coarse)').matches &&
+        canFullscreen &&
+        !document.fullscreenElement
+      ) {
+        document.documentElement.requestFullscreen().catch(() => {});
+      }
+    } catch {
+      // Ignore
+    }
+  };
 
   const [isDraggingFromCard, setIsDraggingFromCard] = useState(false);
   const [externalPointer, setExternalPointer] = useState<{
@@ -232,6 +273,7 @@ export default function App() {
 
   const startRound = useCallback(
     (nextSettings: GameSettings = settings) => {
+      tryEnterFullscreenOnTouch();
       clearTimers();
       const filtered = filterCountries(COUNTRIES, nextSettings.region);
       const count =
@@ -263,6 +305,7 @@ export default function App() {
   );
 
   const startDaily = useCallback(() => {
+    tryEnterFullscreenOnTouch();
     clearTimers();
     const today = getTodayKey();
     const pool197 = filterCountries(COUNTRIES, 'world');
@@ -453,7 +496,22 @@ export default function App() {
     : `${settings.mode === 'flag' ? 'Flag Drop' : settings.mode === 'capital' ? 'Capital Drop' : `Outline (${settings.difficulty})`} · ${settings.region === 'world' ? 'All 197' : settings.region}`;
 
   return (
-    <div className="ocean-canvas relative h-screen w-screen overflow-hidden">
+    <div className="ocean-canvas relative h-[100dvh] w-screen overflow-hidden">
+      {/* Friendly rotate-to-landscape overlay on narrow portrait phones */}
+      <div className="rotate-prompt ocean-canvas fixed inset-0 z-50 flex-col items-center justify-center gap-4 p-8 text-center">
+        <div className="flex h-16 w-16 items-center justify-center rounded-3xl border border-[#DCE9E1] bg-white/90 text-[#4C8A6A] shadow-md">
+          <Smartphone className="h-8 w-8 rotate-90 transition-transform" />
+        </div>
+        <div className="space-y-1.5">
+          <h2 className="font-display text-2xl font-semibold text-[#2B3544]">
+            Rotate to landscape
+          </h2>
+          <p className="max-w-xs text-sm leading-relaxed text-[#64788E]">
+            MappyDays gives you the whole world map cleanly in horizontal view. Turn your phone sideways to play!
+          </p>
+        </div>
+      </div>
+
       <WorldMapStage
         phase={phase}
         mode={currentMode}
@@ -577,11 +635,27 @@ export default function App() {
               </span>
             </div>
 
+            {canFullscreen && (
+              <button
+                type="button"
+                onClick={toggleFullscreen}
+                aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+                title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+                className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl border border-[#DCE6F0] bg-white/85 text-[#53667A] shadow-sm backdrop-blur-md transition hover:bg-white hover:text-[#2B3544] sm:h-9 sm:w-9 sm:rounded-2xl"
+              >
+                {isFullscreen ? (
+                  <Minimize2 className="h-4 w-4" />
+                ) : (
+                  <Maximize2 className="h-4 w-4" />
+                )}
+              </button>
+            )}
+
             <button
               type="button"
               onClick={toggleMuted}
               aria-label={muted ? 'Unmute sounds' : 'Mute sounds'}
-              className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-2xl border border-[#DCE6F0] bg-white/85 text-[#53667A] shadow-sm backdrop-blur-md transition hover:bg-white hover:text-[#2B3544]"
+              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-xl border border-[#DCE6F0] bg-white/85 text-[#53667A] shadow-sm backdrop-blur-md transition hover:bg-white hover:text-[#2B3544] sm:h-9 sm:w-9 sm:rounded-2xl"
             >
               {muted ? (
                 <VolumeX className="h-4 w-4" />
@@ -617,7 +691,7 @@ export default function App() {
       )}
 
       {phase === 'playing' && currentCountry && (
-        <div className="pointer-events-none absolute right-0 bottom-4 left-0 z-10 flex justify-center px-3 sm:right-auto sm:bottom-5 sm:left-5 sm:justify-start sm:px-0">
+        <div className="pointer-events-none absolute bottom-2.5 left-2.5 z-10 flex justify-start sm:bottom-4 sm:left-4">
           <CountryPromptCard
             mode={currentMode}
             country={currentCountry}

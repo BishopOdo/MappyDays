@@ -1,10 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
   Compass,
   Hand,
   Landmark,
   MapPin,
+  Minus,
   MousePointerClick,
+  Plus,
+  RotateCcw,
   Sparkles,
 } from 'lucide-react';
 import {
@@ -15,14 +23,13 @@ import {
 } from '../data/countries.generated';
 import { getCapitalsLabel, getFlagUrl } from '../data/countryMeta';
 import {
-  AUTO_ZOOM_ZONES,
+  CONTINENT_ZOOM_PRESETS,
   MENU_PREVIEW_COUNTRIES,
   PASTEL_PALETTE,
   getRegionViewBox,
   isIn197Pool,
 } from '../data/gameConfig';
 import { wrappedDx } from '../utils/scoring';
-import { MagnifierLens } from './MagnifierLens';
 import type {
   DifficultyMode,
   GameMode,
@@ -31,6 +38,13 @@ import type {
   PlacementResult,
   RegionFilter,
 } from '../types/game';
+
+interface ViewBoxState {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
 
 interface WorldMapStageProps {
   phase: GamePhase;
@@ -52,6 +66,9 @@ interface WorldMapStageProps {
   ) => void;
 }
 
+const MIN_VB_WIDTH = 72;
+const MAX_VB_WIDTH = MAP_VIEWBOX.width;
+
 function getCountryIdAtPoint(clientX: number, clientY: number): string | null {
   const els = document.elementsFromPoint(clientX, clientY);
   for (const el of els) {
@@ -59,6 +76,39 @@ function getCountryIdAtPoint(clientX: number, clientY: number): string | null {
     if (id) return id;
   }
   return null;
+}
+
+function clampViewBox(vb: ViewBoxState): ViewBoxState {
+  const aspect = MAP_VIEWBOX.height / MAP_VIEWBOX.width;
+  const width = Math.min(MAX_VB_WIDTH, Math.max(MIN_VB_WIDTH, vb.width));
+  const height = width * aspect;
+  const padX = Math.max(0, (width - MAP_VIEWBOX.width) * 0.15);
+  const padY = Math.max(0, (height - MAP_VIEWBOX.height) * 0.15);
+  const minX = MAP_VIEWBOX.x - padX;
+  const maxX = MAP_VIEWBOX.x + MAP_VIEWBOX.width - width + padX;
+  const minY = MAP_VIEWBOX.y - padY;
+  const maxY = MAP_VIEWBOX.y + MAP_VIEWBOX.height - height + padY;
+  return {
+    x: Math.min(maxX, Math.max(minX, vb.x)),
+    y: Math.min(maxY, Math.max(minY, vb.y)),
+    width,
+    height,
+  };
+}
+
+function useIsCoarsePointer(): boolean {
+  const [coarse, setCoarse] = useState(() =>
+    typeof window !== 'undefined'
+      ? window.matchMedia('(pointer: coarse)').matches
+      : false
+  );
+  useEffect(() => {
+    const mq = window.matchMedia('(pointer: coarse)');
+    const handler = (e: MediaQueryListEvent) => setCoarse(e.matches);
+    mq.addEventListener('change', handler);
+    return () => mq.removeEventListener('change', handler);
+  }, []);
+  return coarse;
 }
 
 export function WorldMapStage({
@@ -76,33 +126,10 @@ export function WorldMapStage({
   onPlace,
 }: WorldMapStageProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
-  const [hoverPoint, setHoverPoint] = useState<{ x: number; y: number } | null>(null);
-  const [hoverClient, setHoverClient] = useState<{ clientX: number; clientY: number } | null>(null);
-  const [hoveredCountryId, setHoveredCountryId] = useState<string | null>(null);
-  const [activeLensId, setActiveLensId] = useState<string | null>(null);
-  const [pinnedLensId, setPinnedLensId] = useState<string | null>(null);
-  const [lensCenter, setLensCenter] = useState<{ x: number; y: number }>({
-    x: 500,
-    y: 250,
-  });
-  const [lensScreenPos, setLensScreenPos] = useState<{ left: number; top: number }>({
-    left: typeof window !== 'undefined' ? window.innerWidth / 2 : 600,
-    top: typeof window !== 'undefined' ? window.innerHeight / 2 : 400,
-  });
-  const [holdLensForReveal, setHoldLensForReveal] = useState(false);
+  const isTouchDevice = useIsCoarsePointer();
 
-  // Release temporary lens hold once the slide-home reveal completes
-  useEffect(() => {
-    if (!activeReveal && holdLensForReveal) {
-      setHoldLensForReveal(false);
-      if (!pinnedLensId) {
-        setActiveLensId(null);
-      }
-    }
-  }, [activeReveal, holdLensForReveal, pinnedLensId]);
-
-  const isWorldView = region === 'classic' || region === 'world';
-  const vb = useMemo(() => {
+  const isWorldPool = region === 'classic' || region === 'world';
+  const baseVb = useMemo<ViewBoxState>(() => {
     if (phase === 'menu') {
       return {
         x: MAP_VIEWBOX.x,
@@ -111,79 +138,135 @@ export function WorldMapStage({
         height: MAP_VIEWBOX.height,
       };
     }
-    return getRegionViewBox(region);
+    return clampViewBox(getRegionViewBox(region));
   }, [phase, region]);
 
-  const effectiveLensId = pinnedLensId ?? activeLensId;
-  const effectiveLensZone = useMemo(() => {
-    if (phase !== 'playing' || !isWorldView || !effectiveLensId) return null;
-    return AUTO_ZOOM_ZONES.find((z) => z.id === effectiveLensId) || null;
-  }, [effectiveLensId, isWorldView, phase]);
+  // Unified camera state (smoothly animated via rAF!)
+  const [targetVb, setTargetVb] = useState<ViewBoxState>(baseVb);
+  const [vb, setVb] = useState<ViewBoxState>(baseVb);
+  const vbRef = useRef<ViewBoxState>(baseVb);
+  const targetVbRef = useRef<ViewBoxState>(baseVb);
+  vbRef.current = vb;
+  targetVbRef.current = targetVb;
+
+  // Reset camera when changing pool or returning to menu
+  useEffect(() => {
+    setTargetVb(baseVb);
+    setSelectedTouchCountry(null);
+  }, [baseVb]);
+
+  // Smooth rAF camera glide whenever targetVb changes
+  useEffect(() => {
+    let rafId = 0;
+    const startVb = { ...vbRef.current };
+    const endVb = targetVb;
+    const dist =
+      Math.abs(endVb.x - startVb.x) +
+      Math.abs(endVb.y - startVb.y) +
+      Math.abs(endVb.width - startVb.width);
+    if (dist < 0.2) {
+      setVb(endVb);
+      return;
+    }
+
+    const duration = 260;
+    const startTime = performance.now();
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - startTime) / duration);
+      const ease = 1 - Math.pow(1 - t, 3);
+      setVb({
+        x: startVb.x + (endVb.x - startVb.x) * ease,
+        y: startVb.y + (endVb.y - startVb.y) * ease,
+        width: startVb.width + (endVb.width - startVb.width) * ease,
+        height: startVb.height + (endVb.height - startVb.height) * ease,
+      });
+      if (t < 1) rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [targetVb]);
+
+  // Continuous D-pad panning loop (works flawlessly on BOTH touch & mouse!)
+  const panDirRef = useRef<{ dx: number; dy: number } | null>(null);
+  const panRafRef = useRef<number | null>(null);
+
+  const startPan = (dx: number, dy: number) => {
+    panDirRef.current = { dx, dy };
+    if (panRafRef.current !== null) return;
+    let last = performance.now();
+    const step = (now: number) => {
+      const dir = panDirRef.current;
+      if (!dir) {
+        panRafRef.current = null;
+        return;
+      }
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      setTargetVb((prev) => {
+        const speed = prev.width * 0.75; // proportional to current zoom level
+        const next = clampViewBox({
+          ...prev,
+          x: prev.x + dir.dx * speed * dt,
+          y: prev.y + dir.dy * speed * dt,
+        });
+        setVb(next); // instant 1:1 response while holding D-pad
+        return next;
+      });
+      panRafRef.current = window.requestAnimationFrame(step);
+    };
+    panRafRef.current = window.requestAnimationFrame(step);
+  };
+
+  const stopPan = () => {
+    panDirRef.current = null;
+    if (panRafRef.current !== null) {
+      window.cancelAnimationFrame(panRafRef.current);
+      panRafRef.current = null;
+    }
+  };
+
+  useEffect(() => () => stopPan(), []);
+
+  const zoomBy = (factor: number, focus?: { x: number; y: number }) => {
+    setTargetVb((prev) => {
+      const nextWidth = Math.min(MAX_VB_WIDTH, Math.max(MIN_VB_WIDTH, prev.width * factor));
+      const scale = nextWidth / prev.width;
+      const fx = focus ? focus.x : prev.x + prev.width / 2;
+      const fy = focus ? focus.y : prev.y + prev.height / 2;
+      const nextHeight = prev.height * scale;
+      return clampViewBox({
+        x: fx - (fx - prev.x) * scale,
+        y: fy - (fy - prev.y) * scale,
+        width: nextWidth,
+        height: nextHeight,
+      });
+    });
+  };
+
+  const jumpToPreset = (presetVb: ViewBoxState) => {
+    setTargetVb(clampViewBox(presetVb));
+  };
+
+  // Hover & touch-aim state
+  const [hoverPoint, setHoverPoint] = useState<{ x: number; y: number } | null>(null);
+  const [hoverClient, setHoverClient] = useState<{ clientX: number; clientY: number } | null>(null);
+  const [hoveredCountryId, setHoveredCountryId] = useState<string | null>(null);
+  const [selectedTouchCountry, setSelectedTouchCountry] = useState<{
+    id: string;
+    name: string;
+    x: number;
+    y: number;
+    screenPercent: { x: number; y: number };
+  } | null>(null);
 
   useEffect(() => {
+    setSelectedTouchCountry(null);
     if (phase !== 'playing') {
       setHoverPoint(null);
       setHoverClient(null);
       setHoveredCountryId(null);
-      setActiveLensId(null);
-      setPinnedLensId(null);
     }
-  }, [phase]);
-
-  const svgToClient = (svgX: number, svgY: number): { left: number; top: number } => {
-    const svg = svgRef.current;
-    if (!svg) {
-      return {
-        left: typeof window !== 'undefined' ? window.innerWidth / 2 : 600,
-        top: typeof window !== 'undefined' ? window.innerHeight / 2 : 400,
-      };
-    }
-    const ctm = svg.getScreenCTM();
-    if (!ctm) {
-      return { left: window.innerWidth / 2, top: window.innerHeight / 2 };
-    }
-    const pt = svg.createSVGPoint();
-    pt.x = svgX;
-    pt.y = svgY;
-    const screenPt = pt.matrixTransform(ctm);
-    return { left: screenPt.x, top: screenPt.y };
-  };
-
-  const openLens = (zoneId: string, pin = false) => {
-    const zone = AUTO_ZOOM_ZONES.find((z) => z.id === zoneId);
-    if (!zone) return;
-    setLensCenter({ x: zone.cx, y: zone.cy });
-    setLensScreenPos(svgToClient(zone.cx, zone.cy));
-    if (pin) {
-      setPinnedLensId(zoneId);
-      setActiveLensId(null);
-    } else {
-      setActiveLensId(zoneId);
-    }
-  };
-
-  const closeLens = () => {
-    setActiveLensId(null);
-    setPinnedLensId(null);
-  };
-
-  const panLens = (dx: number, dy: number) => {
-    setLensCenter((prev) => ({
-      x: Math.min(MAP_VIEWBOX.width - 20, Math.max(20, prev.x + dx)),
-      y: Math.min(MAP_VIEWBOX.height - 20, Math.max(20, prev.y + dy)),
-    }));
-  };
-
-  // Trigger opening the magnifying lens when hovering/dragging near one of the 4 dense hotspots
-  const checkHotspotTrigger = (pt: { x: number; y: number } | null) => {
-    if (!isWorldView || phase !== 'playing' || effectiveLensZone || !pt) return;
-    for (const z of AUTO_ZOOM_ZONES) {
-      if (Math.hypot(pt.x - z.cx, pt.y - z.cy) <= z.triggerRadius) {
-        openLens(z.id, false);
-        return;
-      }
-    }
-  };
+  }, [phase, currentCountry?.id]);
 
   const showBorders =
     phase === 'menu' ||
@@ -209,52 +292,137 @@ export function WorldMapStage({
     return { x: svgPt.x, y: svgPt.y };
   };
 
-  const dragSvgPoint = useMemo(() => {
-    if (!isDraggingFromCard || !externalPointer) return null;
-    const pt = clientToSvg(externalPointer.clientX, externalPointer.clientY);
-    if (!pt) return null;
-    if (
-      pt.x < vb.x - 40 ||
-      pt.x > vb.x + vb.width + 40 ||
-      pt.y < vb.y - 40 ||
-      pt.y > vb.y + vb.height + 40
-    ) {
-      return null;
-    }
-    return pt;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isDraggingFromCard, externalPointer, vb]);
+  // Track active pointers for smooth 2-finger pinch-to-zoom & pan on touch screens!
+  const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchRef = useRef<{ dist: number; vb: ViewBoxState; midSvg: { x: number; y: number } } | null>(null);
+  const rightPanRef = useRef<{ startX: number; startY: number; vb: ViewBoxState; moved: boolean } | null>(null);
 
-  // Also track hovered country & hotspot trigger under dragged flag/capital/outline
-  useEffect(() => {
-    if (isDraggingFromCard && externalPointer) {
-      const pt = clientToSvg(externalPointer.clientX, externalPointer.clientY);
-      checkHotspotTrigger(pt);
-      if (showCountryLabelsOnHover && !effectiveLensZone) {
-        const hitId = getCountryIdAtPoint(
-          externalPointer.clientX,
-          externalPointer.clientY
-        );
-        setHoveredCountryId(hitId);
+  const handleWheel = (e: React.WheelEvent<SVGSVGElement>) => {
+    if (phase === 'menu') return;
+    e.preventDefault();
+    const pt = clientToSvg(e.clientX, e.clientY);
+    zoomBy(e.deltaY > 0 ? 1.2 : 0.82, pt ?? undefined);
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (phase === 'menu') return;
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    // 2-finger pinch start
+    if (pointersRef.current.size === 2) {
+      const [p1, p2] = Array.from(pointersRef.current.values());
+      const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      const mid = clientToSvg((p1.x + p2.x) / 2, (p1.y + p2.y) / 2);
+      if (mid && dist > 10) {
+        pinchRef.current = { dist, vb: { ...vbRef.current }, midSvg: mid };
       }
+      return;
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [showCountryLabelsOnHover, isDraggingFromCard, externalPointer, effectiveLensZone]);
+
+    // Desktop right-click / middle-click drag pan
+    if (e.button === 1 || e.button === 2) {
+      rightPanRef.current = {
+        startX: e.clientX,
+        startY: e.clientY,
+        vb: { ...vbRef.current },
+        moved: false,
+      };
+      e.currentTarget.setPointerCapture(e.pointerId);
+    }
+  };
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (pointersRef.current.has(e.pointerId)) {
+      pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+
+    // Handle active 2-finger pinch-to-zoom
+    if (pointersRef.current.size === 2 && pinchRef.current) {
+      const [p1, p2] = Array.from(pointersRef.current.values());
+      const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      if (dist > 10) {
+        const scale = pinchRef.current.dist / dist;
+        const startVb = pinchRef.current.vb;
+        const mid = pinchRef.current.midSvg;
+        const nextWidth = Math.min(MAX_VB_WIDTH, Math.max(MIN_VB_WIDTH, startVb.width * scale));
+        const realScale = nextWidth / startVb.width;
+        const next = clampViewBox({
+          x: mid.x - (mid.x - startVb.x) * realScale,
+          y: mid.y - (mid.y - startVb.y) * realScale,
+          width: nextWidth,
+          height: startVb.height * realScale,
+        });
+        setTargetVb(next);
+        setVb(next);
+      }
+      return;
+    }
+
+    // Handle desktop right/middle drag pan
+    if (rightPanRef.current && svgRef.current) {
+      const rect = svgRef.current.getBoundingClientRect();
+      const dxPx = e.clientX - rightPanRef.current.startX;
+      const dyPx = e.clientY - rightPanRef.current.startY;
+      if (Math.hypot(dxPx, dyPx) > 4) rightPanRef.current.moved = true;
+      const scaleX = rightPanRef.current.vb.width / rect.width;
+      const scaleY = rightPanRef.current.vb.height / rect.height;
+      const next = clampViewBox({
+        ...rightPanRef.current.vb,
+        x: rightPanRef.current.vb.x - dxPx * scaleX,
+        y: rightPanRef.current.vb.y - dyPx * scaleY,
+      });
+      setTargetVb(next);
+      setVb(next);
+      return;
+    }
+
     if (phase !== 'playing' || isDraggingFromCard) return;
+    if (e.pointerType === 'touch') return; // Touch uses tap-to-aim instead of hover
+
     const pt = clientToSvg(e.clientX, e.clientY);
     setHoverPoint(pt);
     setHoverClient({ clientX: e.clientX, clientY: e.clientY });
-    checkHotspotTrigger(pt);
-    if (showCountryLabelsOnHover && !effectiveLensZone) {
+    if (showCountryLabelsOnHover) {
       setHoveredCountryId(getCountryIdAtPoint(e.clientX, e.clientY));
     }
   };
 
+  const commitPlace = (
+    x: number,
+    y: number,
+    screenPercent: { x: number; y: number },
+    hitCountryId: string | null
+  ) => {
+    setSelectedTouchCountry(null);
+
+    // If zoomed in and the true country is OUTSIDE the current viewport, smoothly zoom out so player sees the slide!
+    if (currentCountry) {
+      const cur = targetVbRef.current;
+      const inView =
+        currentCountry.anchor.x >= cur.x - 10 &&
+        currentCountry.anchor.x <= cur.x + cur.width + 10 &&
+        currentCountry.anchor.y >= cur.y - 10 &&
+        currentCountry.anchor.y <= cur.y + cur.height + 10;
+      if (!inView && cur.width < baseVb.width * 0.95) {
+        setTargetVb(baseVb);
+      }
+    }
+
+    onPlace(x, y, screenPercent, hitCountryId);
+  };
+
   const handlePointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (phase !== 'playing' || isDraggingFromCard) return;
-    if (e.button !== 0) return;
+    const wasPinching = pinchRef.current !== null;
+    pointersRef.current.delete(e.pointerId);
+    if (pointersRef.current.size < 2) {
+      pinchRef.current = null;
+    }
+    if (rightPanRef.current) {
+      rightPanRef.current = null;
+      return;
+    }
+    if (wasPinching || phase !== 'playing' || isDraggingFromCard) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
 
     const pt = clientToSvg(e.clientX, e.clientY);
     if (!pt) return;
@@ -263,28 +431,48 @@ export function WorldMapStage({
       x: (e.clientX / window.innerWidth) * 100,
       y: (e.clientY / window.innerHeight) * 100,
     };
-    closeLens();
-    onPlace(pt.x, pt.y, screenPercent, hitId);
+
+    // On touch screens in Flag/Capital mode: 1st tap aims & shows country name; 2nd tap (or Confirm button) drops!
+    if (e.pointerType === 'touch' && showCountryLabelsOnHover) {
+      if (hitId && selectedTouchCountry?.id !== hitId) {
+        const hitCountry = COUNTRIES.find((c) => c.id === hitId);
+        if (hitCountry) {
+          setSelectedTouchCountry({
+            id: hitId,
+            name: hitCountry.name,
+            x: pt.x,
+            y: pt.y,
+            screenPercent,
+          });
+          setHoveredCountryId(hitId);
+          return;
+        }
+      }
+    }
+
+    commitPlace(pt.x, pt.y, screenPercent, hitId);
   };
 
   const handlePointerLeave = () => {
-    setHoverPoint(null);
-    setHoverClient(null);
-    setHoveredCountryId(null);
+    if (!isTouchDevice) {
+      setHoverPoint(null);
+      setHoverClient(null);
+      setHoveredCountryId(null);
+    }
   };
 
-  // Listen for drag-release dropped from CountryPromptCard (give MagnifierLens first chance!)
+  // Track drag-from-card hover & drop
+  useEffect(() => {
+    if (isDraggingFromCard && externalPointer && showCountryLabelsOnHover) {
+      setHoveredCountryId(
+        getCountryIdAtPoint(externalPointer.clientX, externalPointer.clientY)
+      );
+    }
+  }, [isDraggingFromCard, externalPointer, showCountryLabelsOnHover]);
+
   useEffect(() => {
     const handler = (e: CustomEvent<{ clientX: number; clientY: number }>) => {
       if (phase !== 'playing') return;
-      if (effectiveLensZone) {
-        const lensEvent = new CustomEvent('atlas-lens-drop', {
-          detail: e.detail,
-          cancelable: true,
-        });
-        window.dispatchEvent(lensEvent);
-        return;
-      }
       const svg = svgRef.current;
       if (!svg) return;
       const rect = svg.getBoundingClientRect();
@@ -298,15 +486,19 @@ export function WorldMapStage({
       const pt = clientToSvg(clientX, clientY);
       if (!pt) return;
       const hitId = getCountryIdAtPoint(clientX, clientY);
-      const screenPercent = {
-        x: (clientX / window.innerWidth) * 100,
-        y: (clientY / window.innerHeight) * 100,
-      };
-      closeLens();
-      onPlace(pt.x, pt.y, screenPercent, hitId);
+      commitPlace(
+        pt.x,
+        pt.y,
+        {
+          x: (clientX / window.innerWidth) * 100,
+          y: (clientY / window.innerHeight) * 100,
+        },
+        hitId
+      );
     };
     window.addEventListener('atlas-drop-release', handler as EventListener);
-    return () => window.removeEventListener('atlas-drop-release', handler as EventListener);
+    return () =>
+      window.removeEventListener('atlas-drop-release', handler as EventListener);
   });
 
   const hoveredCountry = useMemo(() => {
@@ -314,17 +506,17 @@ export function WorldMapStage({
     return COUNTRIES.find((c) => c.id === hoveredCountryId) || null;
   }, [hoveredCountryId]);
 
-  const latLines = [90, 170, 250, 330, 410];
-  const lonLines = [120, 240, 360, 480, 600, 720, 840];
+  // Compute exact screen-space scaling so pin markers stay a constant crisp size at ANY zoom!
+  const svgRectWidth = svgRef.current?.getBoundingClientRect().width || 1000;
+  const svgUnitsPerPx = vb.width / Math.max(1, svgRectWidth);
+  const markerRadiusSvg = Math.max(0.55, Math.min(3.4, 4.4 * svgUnitsPerPx));
+  const markerHoverRadiusSvg = Math.max(0.8, Math.min(4.6, 6.2 * svgUnitsPerPx));
 
-  const strokeScale = vb.width / MAP_VIEWBOX.width;
-  const coastStrokeWidth = Math.max(0.32, 0.72 * strokeScale);
-  const borderStrokeWidth =
-    mode === 'flag' || mode === 'capital'
-      ? Math.max(0.38, 0.8 * strokeScale)
-      : Math.max(0.24, 0.52 * strokeScale);
-  const borderStrokeColor =
-    mode === 'flag' || mode === 'capital' ? '#8CA4BA' : '#C8D6E3';
+  const dragSvgPoint = useMemo(() => {
+    if (!isDraggingFromCard || !externalPointer) return null;
+    return clientToSvg(externalPointer.clientX, externalPointer.clientY);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isDraggingFromCard, externalPointer, vb]);
 
   const activeGhostPoint = isDraggingFromCard ? dragSvgPoint : hoverPoint;
   const activeGhostTranslate =
@@ -345,7 +537,6 @@ export function WorldMapStage({
   const revealLineEndX = activeReveal
     ? activeReveal.guess.x - revealWrappedDx
     : 0;
-
   const revealOffset = activeReveal
     ? isSlidingHome
       ? { x: 0, y: 0 }
@@ -354,25 +545,32 @@ export function WorldMapStage({
           y: activeReveal.guess.y - activeReveal.actual.y,
         }
     : null;
+  const revealMode = activeReveal?.mode ?? mode;
 
+  const isZoomed = vb.width < baseVb.width * 0.96;
   const flagUrl =
     currentCountry && mode === 'flag' ? getFlagUrl(currentCountry.id) : null;
+
+  const panBtnClass =
+    'flex h-7 w-7 cursor-pointer touch-none items-center justify-center rounded-lg border border-[#D4E2EE] bg-white/90 text-[#435B73] shadow-xs backdrop-blur-md transition active:scale-90 active:bg-[#E7F1FA]';
+
+  const latLines = [90, 170, 250, 330, 410];
+  const lonLines = [120, 240, 360, 480, 600, 720, 840];
 
   return (
     <div
       className="relative h-full w-full select-none overflow-hidden"
-      onPointerMove={(e) => {
-        if (phase === 'playing' && !isDraggingFromCard && mode !== 'outline') {
-          setHoverClient({ clientX: e.clientX, clientY: e.clientY });
-        }
-      }}
+      onContextMenu={(e) => e.preventDefault()}
     >
       <svg
         ref={svgRef}
         viewBox={`${vb.x} ${vb.y} ${vb.width} ${vb.height}`}
         preserveAspectRatio="xMidYMid meet"
+        onWheel={handleWheel}
+        onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
         onPointerLeave={handlePointerLeave}
         className={`h-full w-full touch-none ${
           phase === 'playing'
@@ -387,10 +585,10 @@ export function WorldMapStage({
           <filter id="soft-shadow" x="-30%" y="-30%" width="160%" height="160%">
             <feDropShadow
               dx="0"
-              dy="2.5"
-              stdDeviation={Math.max(1.2, 3 * strokeScale)}
+              dy="2"
+              stdDeviation={Math.max(0.8, 2.5 * svgUnitsPerPx)}
               floodColor="#3F5670"
-              floodOpacity="0.25"
+              floodOpacity="0.22"
             />
           </filter>
         </defs>
@@ -398,9 +596,10 @@ export function WorldMapStage({
         {/* Subtle pastel graticule lines */}
         <g
           stroke="#D4E2EE"
-          strokeWidth={Math.max(0.25, 0.7 * strokeScale)}
-          strokeDasharray={`${3 * strokeScale} ${5 * strokeScale}`}
-          opacity="0.6"
+          strokeWidth={0.7}
+          vectorEffect="non-scaling-stroke"
+          strokeDasharray="3 5"
+          opacity="0.55"
         >
           {latLines.map((y) => (
             <line key={`lat-${y}`} x1={-120} y1={y} x2={MAP_VIEWBOX.width + 120} y2={y} />
@@ -410,14 +609,15 @@ export function WorldMapStage({
           ))}
         </g>
 
-        {/* BASE LAYER: Dissolved coastlines (Outline Normal) OR country borders */}
+        {/* BASE LAYER: Dissolved coastlines (Normal Outline) OR country borders */}
         {!showBorders ? (
           <g>
             <path
               d={LAND_OUTLINE_PATH}
               fill="#F7F4EE"
-              stroke="#B8C9D8"
-              strokeWidth={coastStrokeWidth}
+              stroke="#A7BDD0"
+              strokeWidth={1.0}
+              vectorEffect="non-scaling-stroke"
               strokeLinejoin="round"
             />
 
@@ -431,7 +631,8 @@ export function WorldMapStage({
                   d={country.d}
                   fill={placed.swatch.fill}
                   stroke={placed.swatch.stroke}
-                  strokeWidth={Math.max(0.32, 0.75 * strokeScale)}
+                  strokeWidth={0.95}
+                  vectorEffect="non-scaling-stroke"
                   strokeLinejoin="round"
                 />
               );
@@ -442,8 +643,9 @@ export function WorldMapStage({
                 d={revealCountry.d}
                 fill={`${activeReveal.swatch.fill}55`}
                 stroke={activeReveal.swatch.stroke}
-                strokeWidth={Math.max(0.4, 0.9 * strokeScale)}
-                strokeDasharray={`${2.2 * strokeScale} ${2.2 * strokeScale}`}
+                strokeWidth={1.2}
+                strokeDasharray="3 3"
+                vectorEffect="non-scaling-stroke"
                 strokeLinejoin="round"
               />
             )}
@@ -455,34 +657,43 @@ export function WorldMapStage({
               const placed = placedMap.get(country.id);
               const isActiveReveal = activeReveal?.countryId === country.id;
               const isHovered =
-                showCountryLabelsOnHover && in197 && hoveredCountryId === country.id;
+                showCountryLabelsOnHover &&
+                in197 &&
+                (hoveredCountryId === country.id ||
+                  selectedTouchCountry?.id === country.id);
               const menuIdx =
                 phase === 'menu' ? MENU_PREVIEW_COUNTRIES[country.id] : undefined;
               const menuSwatch =
                 menuIdx !== undefined ? PASTEL_PALETTE[menuIdx] : null;
 
               let fill = in197 ? '#F7F4EE' : '#F1EEE7';
-              let stroke = in197 ? borderStrokeColor : '#D5DFE8';
-              let sw = in197 ? borderStrokeWidth : Math.max(0.22, 0.45 * strokeScale);
+              let stroke =
+                in197
+                  ? mode === 'flag' || mode === 'capital'
+                    ? '#849FB8'
+                    : '#B8C9D8'
+                  : '#D5DFE8';
+              let sw =
+                in197 ? (mode === 'flag' || mode === 'capital' ? 0.95 : 0.75) : 0.55;
 
               if (menuSwatch) {
                 fill = menuSwatch.fill;
                 stroke = menuSwatch.stroke;
-                sw = Math.max(0.32, 0.65 * strokeScale);
+                sw = 0.85;
               } else if (placed && !isActiveReveal) {
                 fill = placed.swatch.fill;
                 stroke = placed.swatch.stroke;
-                sw = Math.max(0.35, 0.72 * strokeScale);
+                sw = 0.95;
               } else if (isActiveReveal) {
                 fill = '#EEF5F0';
-                stroke = activeReveal.swatch.stroke;
-                sw = Math.max(0.4, 0.85 * strokeScale);
+                stroke = activeReveal.swatch.accent;
+                sw = 1.25;
               }
 
               if (isHovered && !placed) {
-                fill = '#E6F1FA';
-                stroke = '#5685AD';
-                sw = Math.max(0.48, 1.05 * strokeScale);
+                fill = '#DCECF9';
+                stroke = '#42739C';
+                sw = 1.45;
               }
 
               return (
@@ -493,85 +704,56 @@ export function WorldMapStage({
                   fill={fill}
                   stroke={stroke}
                   strokeWidth={sw}
+                  vectorEffect="non-scaling-stroke"
                   strokeLinejoin="round"
-                  className={
-                    showCountryLabelsOnHover && in197
-                      ? 'transition-colors duration-100'
-                      : undefined
-                  }
-                  strokeDasharray={
-                    isActiveReveal
-                      ? `${2.2 * strokeScale} ${2.2 * strokeScale}`
-                      : undefined
-                  }
+                  strokeDasharray={isActiveReveal ? '3 3' : undefined}
                 />
               );
             })}
-
-            {/* Clickable dot markers for small / microstate countries in the 197 pool (ALL modes!) */}
-            {phase !== 'menu' &&
-              COUNTRIES.filter((c) => isIn197Pool(c.name) && c.area < 30).map((country) => {
-                const placed = placedMap.get(country.id);
-                const isActiveReveal = activeReveal?.countryId === country.id;
-                const isHovered =
-                  showCountryLabelsOnHover && hoveredCountryId === country.id;
-                const r = isHovered
-                  ? Math.max(2.3, 4.4 * strokeScale)
-                  : Math.max(1.8, 3.2 * strokeScale);
-
-                let fill = '#FFFFFF';
-                let stroke = '#6E88A1';
-
-                if (placed && !isActiveReveal) {
-                  fill = placed.swatch.fill;
-                  stroke = placed.swatch.accent;
-                } else if (isActiveReveal) {
-                  fill = activeReveal.swatch.fill;
-                  stroke = activeReveal.swatch.accent;
-                } else if (isHovered) {
-                  fill = '#DCECF9';
-                  stroke = '#42739C';
-                }
-
-                return (
-                  <circle
-                    key={`marker-${country.id}`}
-                    data-country-id={showCountryLabelsOnHover ? country.id : undefined}
-                    cx={country.anchor.x}
-                    cy={country.anchor.y}
-                    r={r}
-                    fill={fill}
-                    stroke={stroke}
-                    strokeWidth={Math.max(0.45, 0.95 * strokeScale)}
-                    className="transition-all duration-100"
-                  />
-                );
-              })}
           </g>
         )}
 
-        {/* Pin markers for tiny countries in Outline Normal mode (coastlines only) */}
-        {!showBorders && (
-          <g>
-            {COUNTRIES.filter((c) => isIn197Pool(c.name) && c.area < 30).map((country) => {
+        {/* Constant screen-space pin markers for tiny 197 countries (ALL playing modes!) */}
+        {phase !== 'menu' &&
+          COUNTRIES.filter((c) => isIn197Pool(c.name) && c.area < 30).map(
+            (country) => {
               const placed = placedMap.get(country.id);
               const isActiveReveal = activeReveal?.countryId === country.id;
+              const isHovered =
+                showCountryLabelsOnHover &&
+                (hoveredCountryId === country.id ||
+                  selectedTouchCountry?.id === country.id);
+
+              let fill = '#FFFFFF';
+              let stroke = '#627E99';
+              if (placed && !isActiveReveal) {
+                fill = placed.swatch.fill;
+                stroke = placed.swatch.accent;
+              } else if (isActiveReveal) {
+                fill = activeReveal.swatch.fill;
+                stroke = activeReveal.swatch.accent;
+              } else if (isHovered) {
+                fill = '#D7EBF9';
+                stroke = '#31628B';
+              }
+
               return (
                 <circle
-                  key={`norm-marker-${country.id}`}
+                  key={`marker-${country.id}`}
+                  data-country-id={showCountryLabelsOnHover ? country.id : undefined}
                   cx={country.anchor.x}
                   cy={country.anchor.y}
-                  r={Math.max(1.7, 3.0 * strokeScale)}
-                  fill={placed && !isActiveReveal ? placed.swatch.fill : isActiveReveal ? activeReveal.swatch.fill : '#FFFFFF'}
-                  stroke={placed && !isActiveReveal ? placed.swatch.accent : isActiveReveal ? activeReveal.swatch.accent : '#7A93AA'}
-                  strokeWidth={Math.max(0.42, 0.88 * strokeScale)}
+                  r={isHovered ? markerHoverRadiusSvg : markerRadiusSvg}
+                  fill={fill}
+                  stroke={stroke}
+                  strokeWidth={1.35}
+                  vectorEffect="non-scaling-stroke"
                 />
               );
-            })}
-          </g>
-        )}
+            }
+          )}
 
-        {/* Background reveal connector line (runs smoothly even after advancing to next country!) */}
+        {/* Background reveal connector line */}
         {activeReveal && (
           <g pointerEvents="none">
             {activeReveal.svgDistance > 1 && (
@@ -581,26 +763,26 @@ export function WorldMapStage({
                 x2={revealLineEndX}
                 y2={activeReveal.actual.y}
                 stroke={activeReveal.swatch.accent}
-                strokeWidth={Math.max(0.7, 1.8 * strokeScale)}
-                strokeDasharray={`${3.5 * strokeScale} ${3.5 * strokeScale}`}
-                strokeLinecap="round"
-                opacity={0.78}
+                strokeWidth={1.8}
+                strokeDasharray="4 4"
+                vectorEffect="non-scaling-stroke"
+                opacity={0.82}
               />
             )}
             <circle
               cx={activeReveal.guess.x}
               cy={activeReveal.guess.y}
-              r={Math.max(1.4, 3.6 * strokeScale)}
+              r={4.0 * svgUnitsPerPx}
               fill="#FFFFFF"
               stroke={activeReveal.swatch.accent}
-              strokeWidth={Math.max(0.65, 1.5 * strokeScale)}
+              strokeWidth={1.6}
+              vectorEffect="non-scaling-stroke"
             />
             <circle
               cx={activeReveal.actual.x}
               cy={activeReveal.actual.y}
-              r={Math.max(1.2, 3.0 * strokeScale)}
+              r={3.2 * svgUnitsPerPx}
               fill={activeReveal.swatch.accent}
-              opacity={isSlidingHome ? 0.95 : 0.65}
             />
           </g>
         )}
@@ -616,113 +798,109 @@ export function WorldMapStage({
                 : 'none',
             }}
             filter="url(#soft-shadow)"
-            className={isSlidingHome ? 'animate-settle-pulse' : undefined}
           >
             <path
               d={revealCountry.d}
               fill={activeReveal.swatch.fill}
               stroke={activeReveal.swatch.accent}
-              strokeWidth={Math.max(0.45, 1.15 * strokeScale)}
+              strokeWidth={1.4}
+              vectorEffect="non-scaling-stroke"
               strokeLinejoin="round"
             />
           </g>
         )}
 
-        {/* Prominent country name callout (+ flag or capital) on misses in Flag / Capital modes */}
+        {/* Name + flag/capital callout on misses in Flag / Capital modes */}
         {activeReveal &&
-          ((activeReveal.mode ?? mode) === 'flag' ||
-            (activeReveal.mode ?? mode) === 'capital') &&
+          (revealMode === 'flag' || revealMode === 'capital') &&
           activeReveal.score < 1000 && (() => {
-            const revealMode = activeReveal.mode ?? mode;
-            const clampedX = Math.min(
-              vb.x + vb.width - 14 * strokeScale,
-              Math.max(vb.x + 14 * strokeScale, activeReveal.actual.x)
+            const labelX = Math.min(
+              vb.x + vb.width - 14 * svgUnitsPerPx,
+              Math.max(vb.x + 14 * svgUnitsPerPx, activeReveal.actual.x)
+            );
+            const labelY = Math.max(
+              vb.y + 22 * svgUnitsPerPx,
+              activeReveal.actual.y - 14 * svgUnitsPerPx
             );
             const anchor =
-              activeReveal.actual.x > vb.x + vb.width - 90 * strokeScale
+              activeReveal.actual.x > vb.x + vb.width - 90 * svgUnitsPerPx
                 ? 'end'
-                : activeReveal.actual.x < vb.x + 90 * strokeScale
+                : activeReveal.actual.x < vb.x + 90 * svgUnitsPerPx
                   ? 'start'
                   : 'middle';
-            const labelY = Math.max(
-              vb.y + 18 * strokeScale,
-              activeReveal.actual.y - 12 * strokeScale
-            );
             const revealFlagUrl =
               revealMode === 'flag' ? getFlagUrl(activeReveal.countryId) : null;
             const revealCapital =
               revealMode === 'capital'
                 ? getCapitalsLabel(activeReveal.countryId)
                 : '';
-            const flagW = 24 * strokeScale;
-            const flagH = 16 * strokeScale;
+            const flagW = 28 * svgUnitsPerPx;
+            const flagH = 18 * svgUnitsPerPx;
             const flagX =
               anchor === 'end'
-                ? clampedX - flagW
+                ? labelX - flagW
                 : anchor === 'start'
-                  ? clampedX
-                  : clampedX - flagW / 2;
-            const flagY = labelY + 5 * strokeScale;
+                  ? labelX
+                  : labelX - flagW / 2;
 
             return (
               <g pointerEvents="none">
                 <circle
                   cx={activeReveal.actual.x}
                   cy={activeReveal.actual.y}
-                  r={Math.max(3.5, 8 * strokeScale)}
+                  r={9 * svgUnitsPerPx}
                   fill="none"
                   stroke={activeReveal.swatch.accent}
-                  strokeWidth={Math.max(0.9, 2 * strokeScale)}
-                  opacity={0.95}
+                  strokeWidth={2}
+                  vectorEffect="non-scaling-stroke"
                 />
                 <text
-                  x={clampedX}
+                  x={labelX}
                   y={labelY}
                   textAnchor={anchor}
-                  fontSize={Math.max(5.5, 14 * strokeScale)}
+                  fontSize={14 * svgUnitsPerPx}
                   fontWeight={800}
                   fill="#2B3544"
                   stroke="#FFFFFF"
-                  strokeWidth={Math.max(1.8, 4.2 * strokeScale)}
+                  strokeWidth={4 * svgUnitsPerPx}
                   strokeLinejoin="round"
                   style={{ paintOrder: 'stroke fill' }}
                 >
                   {activeReveal.countryName}
                 </text>
-
                 {revealMode === 'flag' && revealFlagUrl && (
                   <g>
                     <rect
-                      x={flagX - 1.2 * strokeScale}
-                      y={flagY - 1.2 * strokeScale}
-                      width={flagW + 2.4 * strokeScale}
-                      height={flagH + 2.4 * strokeScale}
-                      rx={2.2 * strokeScale}
+                      x={flagX - 1.5 * svgUnitsPerPx}
+                      y={labelY + 4.5 * svgUnitsPerPx}
+                      width={flagW + 3 * svgUnitsPerPx}
+                      height={flagH + 3 * svgUnitsPerPx}
+                      rx={2.5 * svgUnitsPerPx}
                       fill="#FFFFFF"
                       stroke={activeReveal.swatch.accent}
-                      strokeWidth={Math.max(0.5, 1 * strokeScale)}
+                      strokeWidth={1}
+                      vectorEffect="non-scaling-stroke"
                     />
                     <image
                       href={revealFlagUrl}
                       x={flagX}
-                      y={flagY}
+                      y={labelY + 6 * svgUnitsPerPx}
                       width={flagW}
                       height={flagH}
                       preserveAspectRatio="xMidYMid slice"
                     />
                   </g>
                 )}
-
                 {revealMode === 'capital' && revealCapital && (
                   <text
-                    x={clampedX}
-                    y={labelY + 13 * strokeScale}
+                    x={labelX}
+                    y={labelY + 15 * svgUnitsPerPx}
                     textAnchor={anchor}
-                    fontSize={Math.max(4.2, 10.5 * strokeScale)}
+                    fontSize={11 * svgUnitsPerPx}
                     fontWeight={700}
                     fill="#4A5F75"
                     stroke="#FFFFFF"
-                    strokeWidth={Math.max(1.4, 3.4 * strokeScale)}
+                    strokeWidth={3.2 * svgUnitsPerPx}
                     strokeLinejoin="round"
                     style={{ paintOrder: 'stroke fill' }}
                   >
@@ -733,10 +911,9 @@ export function WorldMapStage({
             );
           })()}
 
-        {/* Interactive translucent ghost country outline (Outline mode only, hidden when lens is active) */}
+        {/* Interactive translucent ghost country outline (Outline mode) */}
         {phase === 'playing' &&
           mode === 'outline' &&
-          !effectiveLensZone &&
           currentCountry &&
           activeGhostTranslate && (
             <g
@@ -747,25 +924,28 @@ export function WorldMapStage({
               <path
                 d={currentCountry.d}
                 fill={currentSwatch.fill}
-                fillOpacity={0.52}
+                fillOpacity={0.5}
                 stroke={currentSwatch.accent}
-                strokeWidth={Math.max(0.45, 1.2 * strokeScale)}
+                strokeWidth={1.45}
+                vectorEffect="non-scaling-stroke"
                 strokeLinejoin="round"
               />
               <circle
                 cx={currentCountry.anchor.x}
                 cy={currentCountry.anchor.y}
-                r={Math.max(1.0, 2.6 * strokeScale)}
+                r={3.0 * svgUnitsPerPx}
                 fill="#FFFFFF"
                 stroke={currentSwatch.accent}
-                strokeWidth={Math.max(0.4, 1.0 * strokeScale)}
+                strokeWidth={1.3}
+                vectorEffect="non-scaling-stroke"
               />
             </g>
           )}
       </svg>
 
-      {/* Floating flag / capital badge + hovered country name right around the cursor! */}
+      {/* Desktop cursor-attached flag / capital badge + hovered country name */}
       {phase === 'playing' &&
+        !isTouchDevice &&
         currentCountry &&
         mode !== 'outline' &&
         (externalPointer ?? hoverClient) && (() => {
@@ -775,7 +955,6 @@ export function WorldMapStage({
               className="pointer-events-none fixed z-30"
               style={{ left: ptr.clientX, top: ptr.clientY }}
             >
-              {/* Flag or capital floating above cursor */}
               <div className="absolute bottom-3.5 left-0 w-max -translate-x-1/2">
                 {mode === 'flag' && flagUrl ? (
                   <img
@@ -790,8 +969,6 @@ export function WorldMapStage({
                   </div>
                 )}
               </div>
-
-              {/* Hovered country name floating right below cursor (never obscured by magnifier!) */}
               {hoveredCountry && (
                 <div className="absolute top-4 left-0 w-max -translate-x-1/2 rounded-full border border-[#B8CEE0] bg-white/96 px-3 py-0.5 text-xs font-extrabold whitespace-nowrap text-[#2B3544] shadow-md">
                   {hoveredCountry.name}
@@ -800,84 +977,156 @@ export function WorldMapStage({
             </div>
           );
         })()}
-      {/* Circular Magnifying Glass Lens (super smooth, non-scaling borders & crisp constant-size pins!) */}
-      {effectiveLensZone && (
-        <MagnifierLens
-          center={lensCenter}
-          screenPos={lensScreenPos}
-          label={effectiveLensZone.label}
-          pinned={pinnedLensId !== null}
-          mode={mode}
-          difficulty={difficulty}
-          currentCountry={currentCountry}
-          currentSwatch={currentSwatch}
-          placedMap={placedMap}
-          activeReveal={activeReveal}
-          isSlidingHome={isSlidingHome}
-          hoveredCountryId={hoveredCountryId}
-          isDraggingFromCard={isDraggingFromCard}
-          externalPointer={externalPointer}
-          onHoverCountry={setHoveredCountryId}
-          onPlace={(x, y, sp, hitId) => {
-            // Keep the lens open for the slide-home reveal if the true country is inside the zoomed view!
-            const targetInLens =
-              currentCountry !== null &&
-              Math.hypot(
-                currentCountry.anchor.x - lensCenter.x,
-                currentCountry.anchor.y - lensCenter.y
-              ) <= 41;
-            if (targetInLens) {
-              setHoldLensForReveal(true);
-            } else {
-              setHoldLensForReveal(false);
-              closeLens();
-            }
-            onPlace(x, y, sp, hitId);
-          }}
-          onPan={panLens}
-          onClose={() => {
-            setHoldLensForReveal(false);
-            closeLens();
-          }}
-          onMouseLeaveLens={() => {
-            if (!holdLensForReveal) closeLens();
-          }}
-        />
-      )}
 
-      {/* Touch-friendly hotspot quick-zoom pills (bottom-right, world view only) */}
-      {phase === 'playing' && isWorldView && (
-        <div className="pointer-events-auto absolute right-3 bottom-4 z-10 flex flex-wrap justify-end gap-1">
+      {/* Touch-screen Tap-to-Confirm pill (never obscured by your fingertip!) */}
+      {phase === 'playing' && selectedTouchCountry && showCountryLabelsOnHover && (
+        <div className="pointer-events-auto absolute top-14 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full border border-[#A6C4DD] bg-white/96 py-1 pr-1.5 pl-3.5 shadow-lg backdrop-blur-md">
+          <span className="text-xs font-extrabold text-[#2B3544]">
+            {selectedTouchCountry.name}
+          </span>
           <button
             type="button"
-            onClick={closeLens}
-            className={`cursor-pointer rounded-full border px-2.5 py-1 text-[10px] font-bold shadow-xs backdrop-blur-md transition ${
-              !effectiveLensId
-                ? 'border-[#B8CFEF] bg-[#EDF4FC]/95 text-[#2E5278]'
-                : 'border-[#DCE6F0] bg-white/85 text-[#5D7186] hover:bg-white'
-            }`}
+            onClick={() =>
+              commitPlace(
+                selectedTouchCountry.x,
+                selectedTouchCountry.y,
+                selectedTouchCountry.screenPercent,
+                selectedTouchCountry.id
+              )
+            }
+            className="flex cursor-pointer items-center gap-1 rounded-full bg-[#3D5268] px-3 py-1 text-[11px] font-bold text-white active:scale-95"
           >
-            World
+            <Check className="h-3.5 w-3.5" />
+            Drop here
           </button>
-          {AUTO_ZOOM_ZONES.map((z) => {
-            const active = effectiveLensId === z.id;
-            return (
+        </div>
+      )}
+
+      {/* Unified Camera Controls: Zoom + Working 4-Way D-Pad + Continent Quick-Jump Bar */}
+      {phase === 'playing' && (
+        <div className="pointer-events-none absolute right-2.5 bottom-2.5 z-10 flex flex-col items-end gap-1.5 sm:right-4 sm:bottom-4">
+          {/* D-Pad + Zoom cluster */}
+          <div className="pointer-events-auto flex items-end gap-1.5">
+            {/* Compact 4-way pan pad (only when zoomed in, works on touch hold & mouse hold!) */}
+            {isZoomed && (
+              <div className="grid grid-cols-3 gap-0.5 rounded-2xl border border-[#DCE6F0] bg-white/82 p-1 shadow-sm backdrop-blur-md">
+                <span />
+                <button
+                  type="button"
+                  aria-label="Pan up"
+                  onPointerDown={(e) => {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    startPan(0, -1);
+                  }}
+                  onPointerUp={stopPan}
+                  onPointerCancel={stopPan}
+                  onPointerLeave={stopPan}
+                  className={panBtnClass}
+                >
+                  <ChevronUp className="h-4 w-4" />
+                </button>
+                <span />
+                <button
+                  type="button"
+                  aria-label="Pan left"
+                  onPointerDown={(e) => {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    startPan(-1, 0);
+                  }}
+                  onPointerUp={stopPan}
+                  onPointerCancel={stopPan}
+                  onPointerLeave={stopPan}
+                  className={panBtnClass}
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Reset view"
+                  onClick={() => setTargetVb(baseVb)}
+                  className={panBtnClass}
+                  title="Reset view"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Pan right"
+                  onPointerDown={(e) => {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    startPan(1, 0);
+                  }}
+                  onPointerUp={stopPan}
+                  onPointerCancel={stopPan}
+                  onPointerLeave={stopPan}
+                  className={panBtnClass}
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+                <span />
+                <button
+                  type="button"
+                  aria-label="Pan down"
+                  onPointerDown={(e) => {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    startPan(0, 1);
+                  }}
+                  onPointerUp={stopPan}
+                  onPointerCancel={stopPan}
+                  onPointerLeave={stopPan}
+                  className={panBtnClass}
+                >
+                  <ChevronDown className="h-4 w-4" />
+                </button>
+                <span />
+              </div>
+            )}
+
+            {/* + / - zoom buttons */}
+            <div className="flex flex-col gap-1 rounded-2xl border border-[#DCE6F0] bg-white/82 p-1 shadow-sm backdrop-blur-md">
               <button
-                key={z.id}
                 type="button"
-                onClick={() =>
-                  active && pinnedLensId === z.id ? closeLens() : openLens(z.id, true)
-                }
-                className={`cursor-pointer rounded-full border px-2.5 py-1 text-[10px] font-bold shadow-xs backdrop-blur-md transition ${
-                  active
-                    ? 'border-[#A6C9B6] bg-[#EDF7F1]/95 text-[#2F5E45]'
-                    : 'border-[#DCE6F0] bg-white/85 text-[#5D7186] hover:bg-white'
-                }`}
+                aria-label="Zoom in"
+                onClick={() => zoomBy(0.62)}
+                className={panBtnClass}
               >
-                {z.label}
+                <Plus className="h-4 w-4" />
               </button>
-            );
-          })}
+              <button
+                type="button"
+                aria-label="Zoom out"
+                onClick={() => zoomBy(1.6)}
+                className={panBtnClass}
+              >
+                <Minus className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* Continent quick-jump bar (world pool) */}
+          {isWorldPool && (
+            <div className="pointer-events-auto flex max-w-[60vw] flex-wrap justify-end gap-1">
+              {CONTINENT_ZOOM_PRESETS.map((preset) => {
+                const isActive =
+                  Math.abs(targetVb.width - preset.viewBox.width) < 12 &&
+                  Math.abs(targetVb.x - preset.viewBox.x) < 18;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => jumpToPreset(preset.viewBox)}
+                    className={`cursor-pointer rounded-full border px-2 py-0.5 text-[10px] font-bold shadow-xs backdrop-blur-md transition active:scale-95 ${
+                      isActive
+                        ? 'border-[#A6C9B6] bg-[#EDF7F1]/95 text-[#2F5E45]'
+                        : 'border-[#DCE6F0] bg-white/88 text-[#53687E] hover:bg-white'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -921,19 +1170,19 @@ export function CountryPromptCard({
   };
 
   return (
-    <div className="pointer-events-auto flex w-[min(92vw,315px)] flex-col gap-2.5">
-      {/* Compact Last-Drop feedback pill (shows flag + capital + score in ALL modes!) */}
+    <div className="pointer-events-auto flex w-[min(48vw,285px)] flex-col gap-1.5 sm:w-[305px] sm:gap-2">
+      {/* Compact Last-Drop feedback pill (flag + capital + score in ALL modes!) */}
       {lastResult && (
         <div
           key={lastResult.placedAt}
-          className="animate-pop-badge flex items-center justify-between gap-2 rounded-2xl border border-[#DCE6F0] bg-white/92 px-3 py-2 shadow-sm backdrop-blur-md"
+          className="animate-pop-badge flex items-center justify-between gap-2 rounded-2xl border border-[#DCE6F0] bg-white/92 px-2.5 py-1.5 shadow-sm backdrop-blur-md"
         >
-          <div className="flex min-w-0 items-center gap-2">
+          <div className="flex min-w-0 items-center gap-1.5">
             {getFlagUrl(lastResult.countryId) ? (
               <img
                 src={getFlagUrl(lastResult.countryId)!}
                 alt={`${lastResult.countryName} flag`}
-                className="h-5 w-7.5 shrink-0 rounded-[4px] border border-[#DCE5EE] object-cover shadow-xs"
+                className="h-4.5 w-6.5 shrink-0 rounded-[3px] border border-[#DCE5EE] object-cover"
               />
             ) : (
               <span
@@ -945,12 +1194,12 @@ export function CountryPromptCard({
               />
             )}
             <div className="min-w-0">
-              <p className="truncate text-xs font-bold text-[#2B3544]">
-                {lastResult.score < 1000 && (mode === 'flag' || mode === 'capital')
-                  ? `It was ${lastResult.countryName}`
+              <p className="truncate text-[11px] font-bold text-[#2B3544]">
+                {lastResult.score < 1000 && (lastResult.mode === 'flag' || lastResult.mode === 'capital')
+                  ? `Was ${lastResult.countryName}`
                   : lastResult.countryName}
               </p>
-              <p className="truncate text-[10px] font-medium text-[#72859A]">
+              <p className="truncate text-[9px] font-medium text-[#72859A]">
                 {getCapitalsLabel(lastResult.countryId)
                   ? `${getCapitalsLabel(lastResult.countryId)} · `
                   : ''}
@@ -959,10 +1208,10 @@ export function CountryPromptCard({
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1">
             {lastResult.timeDelta !== undefined && lastResult.timeDelta !== 0 && (
               <span
-                className={`rounded-full px-1.5 py-0.5 text-[10px] font-extrabold ${
+                className={`rounded-full px-1.5 py-0.5 text-[9px] font-extrabold ${
                   lastResult.timeDelta > 0
                     ? 'bg-[#E5F6EC] text-[#2F7A52]'
                     : 'bg-[#FDECEA] text-[#B04B43]'
@@ -974,16 +1223,16 @@ export function CountryPromptCard({
               </span>
             )}
             <span
-              className="flex items-center gap-0.5 rounded-full px-2 py-0.5 text-xs font-extrabold"
+              className="flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[11px] font-extrabold"
               style={{
                 backgroundColor: `${lastResult.swatch.fill}77`,
                 color: lastResult.swatch.accent,
               }}
             >
               {lastResult.score === 1000 ? (
-                <Sparkles className="h-3 w-3" />
+                <Sparkles className="h-2.5 w-2.5" />
               ) : (
-                <MapPin className="h-3 w-3" />
+                <MapPin className="h-2.5 w-2.5" />
               )}
               +{lastResult.score}
             </span>
@@ -992,43 +1241,43 @@ export function CountryPromptCard({
       )}
 
       {/* Active Country Card */}
-      <div className="flex flex-col gap-3 rounded-3xl border border-[#DCE6F0] bg-white/90 p-4 shadow-[0_14px_40px_-14px_rgba(52,78,107,0.22)] backdrop-blur-md">
+      <div className="hud-compact-card flex flex-col gap-2.5 rounded-3xl border border-[#DCE6F0] bg-white/92 p-3.5 shadow-[0_14px_40px_-14px_rgba(52,78,107,0.22)] backdrop-blur-md sm:p-4">
         {/* Header row */}
         <div className="flex items-start justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex min-w-0 items-center gap-2">
             {mode === 'outline' && flagUrl && (
               <img
                 src={flagUrl}
                 alt={`${country.name} flag`}
-                className="h-7 w-10 shrink-0 rounded-md border border-[#E2EAF2] object-cover shadow-xs"
+                className="h-6 w-9 shrink-0 rounded-md border border-[#E2EAF2] object-cover shadow-xs"
               />
             )}
             <div className="min-w-0">
-              <p className="text-[10px] font-bold tracking-[0.14em] text-[#7D8FA3] uppercase">
+              <p className="text-[9px] font-bold tracking-[0.12em] text-[#7D8FA3] uppercase sm:text-[10px]">
                 {mode === 'flag'
-                  ? 'Which country is this?'
+                  ? 'Match flag'
                   : mode === 'capital'
-                    ? 'Find this capital'
-                    : 'Place this country'}
+                    ? 'Find capital'
+                    : 'Place country'}
               </p>
               {mode === 'outline' ? (
                 <>
-                  <h2 className="font-display truncate text-xl leading-tight font-semibold text-[#2B3544]">
+                  <h2 className="font-display truncate text-base leading-tight font-semibold text-[#2B3544] sm:text-xl">
                     {country.name}
                   </h2>
                   {capitals && (
-                    <p className="flex items-center gap-1 truncate text-[11px] font-medium text-[#6B7E93]">
-                      <Landmark className="h-3 w-3 shrink-0 text-[#91A4B8]" />
+                    <p className="flex items-center gap-1 truncate text-[10px] font-medium text-[#6B7E93]">
+                      <Landmark className="h-2.5 w-2.5 shrink-0 text-[#91A4B8]" />
                       {capitals}
                     </p>
                   )}
                 </>
               ) : mode === 'capital' ? (
-                <h2 className="font-display text-xl leading-tight font-semibold text-[#2B3544]">
+                <h2 className="font-display truncate text-base leading-tight font-semibold text-[#2B3544] sm:text-xl">
                   {capitals || country.name}
                 </h2>
               ) : (
-                <h2 className="font-display text-lg leading-tight font-semibold text-[#2B3544]">
+                <h2 className="font-display text-sm leading-tight font-semibold text-[#2B3544] sm:text-lg">
                   Flag Drop
                 </h2>
               )}
@@ -1038,14 +1287,14 @@ export function CountryPromptCard({
           <button
             type="button"
             onClick={onToggleHint}
-            className={`flex shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
+            className={`flex shrink-0 cursor-pointer items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold transition ${
               showHint
                 ? 'border-[#C8DFD1] bg-[#EDF7F1] text-[#3F7659]'
                 : 'border-[#E0E8F0] bg-[#F7FAFC] text-[#66798E] hover:bg-[#EFF4F8]'
             }`}
             title="Show continent hint (H)"
           >
-            <Compass className="h-3.5 w-3.5" />
+            <Compass className="h-3 w-3" />
             {showHint ? country.region : 'Hint'}
           </button>
         </div>
@@ -1053,7 +1302,7 @@ export function CountryPromptCard({
         {/* Draggable Target Well */}
         <div
           onPointerDown={onDragStart}
-          className={`group relative flex h-24 items-center justify-center rounded-2xl border transition sm:h-28 ${
+          className={`hud-compact-well group relative flex h-24 items-center justify-center rounded-2xl border transition sm:h-28 ${
             isDragging
               ? 'cursor-grabbing border-dashed border-[#9DB6CD] bg-[#F1F6FB] opacity-55'
               : 'cursor-grab border-[#E2EAF2] bg-[#F6FAFD] hover:border-[#C5D8E8] hover:bg-[#F0F7FC]'
@@ -1079,29 +1328,29 @@ export function CountryPromptCard({
               className="h-[74%] max-w-[82%] rounded-xl border border-[#DCE5EE] object-contain shadow-sm"
             />
           ) : (
-            <div className="flex flex-col items-center gap-1 px-4 text-center">
-              <Landmark className="h-7 w-7 text-[#689EC4]" />
-              <span className="font-display text-lg font-semibold text-[#2B3544]">
+            <div className="flex flex-col items-center gap-1 px-3 text-center">
+              <Landmark className="h-6 w-6 text-[#689EC4]" />
+              <span className="font-display text-sm font-semibold text-[#2B3544] sm:text-lg">
                 {capitals}
               </span>
             </div>
           )}
 
           {!isDragging && (
-            <div className="pointer-events-none absolute right-2.5 bottom-2 flex items-center gap-1 rounded-full bg-white/85 px-2 py-0.5 text-[10px] font-semibold text-[#66798E] shadow-xs">
-              <Hand className="h-3 w-3" />
+            <div className="pointer-events-none absolute right-2 bottom-1.5 hidden items-center gap-1 rounded-full bg-white/85 px-1.5 py-0.5 text-[9px] font-semibold text-[#66798E] shadow-xs sm:flex">
+              <Hand className="h-2.5 w-2.5" />
               Drag
             </div>
           )}
         </div>
 
-        {/* Instruction hint */}
-        <div className="flex items-center justify-center gap-1.5 text-[11px] font-medium text-[#6B7E93]">
-          <MousePointerClick className="h-3.5 w-3.5 text-[#8BA2B8]" />
+        {/* Instruction hint (desktop only to save mobile vertical space) */}
+        <div className="hidden items-center justify-center gap-1.5 text-[10px] font-medium text-[#6B7E93] sm:flex">
+          <MousePointerClick className="h-3 w-3 text-[#8BA2B8]" />
           <span>
             {mode === 'outline'
               ? 'Click on the map or drag the shape'
-              : 'Hover countries to see names, then click or drag'}
+              : 'Hover or tap a country, then drop'}
           </span>
         </div>
       </div>

@@ -39,6 +39,29 @@ export const ROUND_LENGTH_OPTIONS: RoundLengthOption[] = [
   10, 20, 50, 100, 197, 'timed',
 ];
 
+export interface ZoomPreset {
+  id: string;
+  label: string;
+  viewBox: { x: number; y: number; width: number; height: number };
+}
+
+export const CONTINENT_ZOOM_PRESETS: ZoomPreset[] = [
+  { id: 'world', label: 'World', viewBox: { x: 0, y: 0, width: 1000, height: 500 } },
+  { id: 'na', label: 'N. Am', viewBox: { x: 105, y: 18, width: 350, height: 260 } },
+  { id: 'sa', label: 'S. Am', viewBox: { x: 180, y: 235, width: 250, height: 245 } },
+  { id: 'eu', label: 'Europe', viewBox: { x: 375, y: 36, width: 215, height: 155 } },
+  { id: 'af', label: 'Africa', viewBox: { x: 380, y: 150, width: 265, height: 270 } },
+  { id: 'as', label: 'Asia', viewBox: { x: 500, y: 70, width: 375, height: 280 } },
+  { id: 'oc', label: 'Oceania', viewBox: { x: 745, y: 255, width: 250, height: 225 } },
+];
+
+export const HOTSPOT_ZOOM_PRESETS: ZoomPreset[] = [
+  { id: 'balkans', label: 'Balkans', viewBox: { x: 445, y: 102, width: 125, height: 82 } },
+  { id: 'west-africa', label: 'W. Africa', viewBox: { x: 405, y: 214, width: 122, height: 80 } },
+  { id: 'caribbean', label: 'Caribbean', viewBox: { x: 222, y: 194, width: 128, height: 86 } },
+  { id: 'gulf', label: 'Gulf', viewBox: { x: 538, y: 166, width: 122, height: 80 } },
+];
+
 export interface AutoZoomZone {
   id: string;
   label: string;

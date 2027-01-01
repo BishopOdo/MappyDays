@@ -1,0 +1,10 @@
+{
+  "name": "MappyDays",
+  "short_name": "MappyDays",
+  "description": "A pastel world map geography game — place outlines, match flags, and find capitals.",
+  "start_url": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#eaf2f8",
+  "theme_color": "#eaf2f8"
+}
